@@ -1,0 +1,5 @@
+icalendar==7.3.0
+python-dateutil==3.0.0
+six==1.17.0
+typing_extensions==4.16.0
+tzdata==2026.5
