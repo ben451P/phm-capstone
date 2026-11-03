@@ -3,6 +3,7 @@ from icalendar import Calendar
 import recurring_ical_events
 from datetime import datetime
 
+from data_structures import Semester
 
 class CalendarParser:
     def _parse_summary(summary: str) -> list[str]:
@@ -17,13 +18,12 @@ class CalendarParser:
                 append_to_answer = True
             if append_to_answer: to_return.append(summary_list[counter])
             counter += 1
-
-        to_return = to_return.extend([""] * (3 - len(to_return)))
-
+        to_return.extend([""] * (3 - len(to_return)))
         return to_return
 
-    def parse_calendar(file: io.BytesIO, start: datetime, end: datetime) -> datetime:
-
+    def parse_calendar(file: io.BytesIO, semester: Semester) -> datetime:
+        start = semester.start_date
+        end = semester.end_date
         gcal = Calendar.from_ical(file.read())
 
         events = recurring_ical_events.of(gcal).between(start, end)

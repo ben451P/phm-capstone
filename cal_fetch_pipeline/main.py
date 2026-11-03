@@ -4,12 +4,12 @@ from calendar_parser import CalendarParser
 
 semester_string = "Fall 2026"
 
-start, end = DB_Manager.get_semester_date_range(semester_string)
+semester = DB_Manager.get_semester_date_range(semester_string)
 
-blobs = GmailParser.scrape_gmail_data(start, end)
+blobs = GmailParser.scrape_gmail_data(semester)
 
 events = []
 for blob in blobs:
-    CalendarParser.parse_calendar(blob, start, end)
+    CalendarParser.parse_calendar(blob, semester)
 
 "Discrete Structures CS 173 AL2"

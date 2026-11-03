@@ -4,10 +4,12 @@ from datetime import datetime
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
+from data_structures import Semester
+
 class GmailParser:
     def _build_service():
         # need global ground truth for path (create glob file)
-        with open("../secrets/token.json", "r") as file:
+        with open("./secrets/token.json", "r") as file:
             cd = json.loads(file.read())
             CLIENT_ID, CLIENT_SECRET, REFRESH_TOKEN = cd["client_id"], cd["client_secret"], cd["refresh_token"]
 
@@ -53,12 +55,13 @@ class GmailParser:
             yield p
             yield from GmailParser._walk_parts(p.get("parts"))
 
-    def scrape_gmail_data(start_time: datetime, end_time: datetime) -> list[io.BytesIO]:
+    def scrape_gmail_data(semester: Semester) -> list[io.BytesIO]:
+        start_time = semester.start_date
+        end_time = semester.end_date
         service = GmailParser._build_service()
 
         string_start = start_time.strftime("%Y/%m/%d")
         string_end = end_time.strftime("%Y/%m/%d")
-        print(string_end, string_start)
 
         blobs = []
 

@@ -3,6 +3,7 @@ from supabase import create_client, Client
 from dotenv import load_dotenv
 from datetime import datetime
 
+from data_structures import Semester
 
 load_dotenv()
 
@@ -13,7 +14,7 @@ supabase: Client = create_client(url, key)
 class DB_Manager:
     # should recieve a string in the form of "Fall 2026"
     @staticmethod
-    def get_semester_date_range(full_string: str) -> tuple[datetime]:
+    def get_semester_date_range(full_string: str) -> Semester:
         season, year = full_string.strip().split()
 
         season = season.lower()
@@ -30,4 +31,11 @@ class DB_Manager:
         start_time = datetime.fromisoformat(response.data[0]["start_date"])
         end_time = datetime.fromisoformat(response.data[0]["end_date"])
 
-        return start_time, end_time
+        to_return = Semester(
+            year=year,
+            season=season,
+            start_date=start_time,
+            end_date=end_time
+        )
+
+        return to_return
