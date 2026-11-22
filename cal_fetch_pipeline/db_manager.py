@@ -39,3 +39,7 @@ class DB_Manager:
         )
 
         return to_return
+
+    @staticmethod
+    def upload_data(payload, table):
+        pass

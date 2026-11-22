@@ -3,7 +3,8 @@ from icalendar import Calendar
 import recurring_ical_events
 from datetime import datetime
 
-from data_structures import Semester
+from data_structures import Semester, Enrollment, Member
+from gmail_parser import GmailParser
 
 class CalendarParser:
     def _parse_summary(summary: str) -> list[str]:
@@ -13,7 +14,7 @@ class CalendarParser:
 
         counter = 0
         append_to_answer = False
-        while counter < len(summary_list):
+        while counter < len(summary_list) - 1:
             if summary_list[counter].isupper() and summary_list[counter+1].isnumeric():
                 append_to_answer = True
             if append_to_answer: to_return.append(summary_list[counter])
@@ -21,12 +22,14 @@ class CalendarParser:
         to_return.extend([""] * (3 - len(to_return)))
         return to_return
 
-    def parse_calendar(file: io.BytesIO, semester: Semester) -> datetime:
+    def parse_calendar(file: io.BytesIO, semester: Semester, member: Member) -> datetime:
         start = semester.start_date
         end = semester.end_date
         gcal = Calendar.from_ical(file.read())
 
         events = recurring_ical_events.of(gcal).between(start, end)
+
+        to_return = []
 
         for component in events:
             summary = component.get('SUMMARY')
@@ -42,6 +45,14 @@ class CalendarParser:
 
             if not subject or not course_num: continue
 
+            to_return.append(
+                Enrollment(
+                    member=member,
+                    location=location,
+                    subject=subject,
+                    course_num=course_num,
+                    section=section
+                )
+            )
 
-
-        return 
+        return to_return

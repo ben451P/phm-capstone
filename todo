@@ -1,2 +1,6 @@
 - Need to create a scraper to retrieve the start and end dates of the semester
 - Need to only accept emails from PHM members
+
+
+- Need to turn class standing in sql into an integer of college start year
+- Need the key to write things into db

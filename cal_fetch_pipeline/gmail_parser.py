@@ -23,8 +23,8 @@ class GmailParser:
         service = build("gmail", "v1", credentials=creds)
         return service
 
-    # --- list within timeframe ---
     def _list_messages(service, q, page_size=500):
+        """Helper function to list events within a given timeframe"""
         out, token = [], None
         while True:
             resp = service.users().messages().list(
@@ -34,12 +34,6 @@ class GmailParser:
             token = resp.get("nextPageToken")
             if not token:
                 return out
-
-    # --- fetch one full message (== your target JSON) ---
-    def _get_message(service, msg_id):
-        return service.users().messages().get(
-            userId="me", id=msg_id, format="full"
-        ).execute()
 
     # --- fetch an attachment by attachmentId ---
     def _get_attachment_bytes(service, msg_id, attachment_id):
@@ -67,7 +61,10 @@ class GmailParser:
 
         stubs = GmailParser._list_messages(service, f"after:{string_start} before:{string_end}")
         for stub in stubs:
-            msg = GmailParser._get_message(service, stub["id"])
+            msg = service.users().messages().get(
+                userId="me", id=stub["id"], format="full"
+            ).execute()
+
             for part in GmailParser._walk_parts(msg["payload"].get("parts")):
                 aid = part.get("body", {}).get("attachmentId")
                 if aid:

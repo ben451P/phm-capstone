@@ -3,7 +3,11 @@ from datetime import datetime
 
 @dataclass
 class Member:
-    pass
+    first_name: str
+    last_name: str
+    email: str
+    grade_level: str
+    phone_number: str
 
 @dataclass
 class Semester:
