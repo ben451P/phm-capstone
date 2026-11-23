@@ -1,15 +1,16 @@
-import json, io
+import json
+from pathlib import Path
 import base64
-from datetime import datetime
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
-from data_structures import Semester
+from core.models import Semester
 
-class GmailParser:
+class GmailManager:
+    @staticmethod
     def _build_service():
-        # need global ground truth for path (create glob file)
-        with open("./secrets/token.json", "r") as file:
+        token_path = Path(__file__).resolve().parents[1] / "secrets/token.json"
+        with open(token_path, "r") as file:
             cd = json.loads(file.read())
             CLIENT_ID, CLIENT_SECRET, REFRESH_TOKEN = cd["client_id"], cd["client_secret"], cd["refresh_token"]
 
@@ -23,6 +24,7 @@ class GmailParser:
         service = build("gmail", "v1", credentials=creds)
         return service
 
+    @staticmethod
     def _list_messages(service, q, page_size=500):
         """Helper function to list events within a given timeframe"""
         out, token = [], None
@@ -36,6 +38,7 @@ class GmailParser:
                 return out
 
     # --- fetch an attachment by attachmentId ---
+    @staticmethod
     def _get_attachment_bytes(service, msg_id, attachment_id):
         resp = service.users().messages().attachments().get(
             userId="me", messageId=msg_id, id=attachment_id
@@ -43,32 +46,21 @@ class GmailParser:
         data = resp["data"]
         return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
 
-    # --- walk parts, download attachments ---
-    def _walk_parts(parts):
-        for p in parts or []:
-            yield p
-            yield from GmailParser._walk_parts(p.get("parts"))
-
-    def scrape_gmail_data(semester: Semester) -> list[io.BytesIO]:
-        start_time = semester.start_date
-        end_time = semester.end_date
-        service = GmailParser._build_service()
-
-        string_start = start_time.strftime("%Y/%m/%d")
-        string_end = end_time.strftime("%Y/%m/%d")
-
-        blobs = []
-
-        stubs = GmailParser._list_messages(service, f"after:{string_start} before:{string_end}")
+    @staticmethod
+    def fetch_messages(semester: Semester) -> list[dict]:
+        """Fetch raw messages; attachment decoding belongs to EmailParser."""
+        service = GmailManager._build_service()
+        string_start = semester.start_date.strftime("%Y/%m/%d")
+        string_end = semester.end_date.strftime("%Y/%m/%d")
+        stubs = GmailManager._list_messages(service, f"after:{string_start} before:{string_end}")
+        messages = []
         for stub in stubs:
-            msg = service.users().messages().get(
+            messages.append(service.users().messages().get(
                 userId="me", id=stub["id"], format="full"
-            ).execute()
+            ).execute())
+        return messages
 
-            for part in GmailParser._walk_parts(msg["payload"].get("parts")):
-                aid = part.get("body", {}).get("attachmentId")
-                if aid:
-                    blob = GmailParser._get_attachment_bytes(service, stub["id"], aid)
-                    blobs.append(io.BytesIO(blob))
-
-        return blobs
+    @staticmethod
+    def get_attachment(msg_id, attachment_id):
+        service = GmailManager._build_service()
+        return GmailManager._get_attachment_bytes(service, msg_id, attachment_id)

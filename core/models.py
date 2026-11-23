@@ -24,7 +24,7 @@ class Course:
 
 @dataclass
 class Enrollment:
-    member: Member
+    member: Member | None
     location: str
     subject: str
     course_num: int
