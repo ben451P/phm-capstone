@@ -3,6 +3,7 @@ from dataclasses import asdict
 import json
 
 from core.db import DB_Manager
+from core.matching_rules import MEMBER_RULES
 from integrations.gsheets import GSheetsManager
 from parsers.contact_parser import ContactParser
 
@@ -14,8 +15,8 @@ def main():
 
     members = ContactParser.parse_contacts(GSheetsManager.read_spreadsheet())
     if args.table:
-        DB_Manager.upload_data(members, args.table)
-        print(f"Uploaded {len(members)} members")
+        stored = DB_Manager.upload_data(members, args.table, MEMBER_RULES)
+        print(f"Inserted or updated {len(stored)} members")
     else:
         print(json.dumps([asdict(member) for member in members], indent=2))
 

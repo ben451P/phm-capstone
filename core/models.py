@@ -29,3 +29,13 @@ class Enrollment:
     subject: str
     course_num: int
     section: str
+
+
+@dataclass
+class ScheduleInfo:
+    first_name: str
+    last_name: str
+    season: str
+    year: int
+    classification: str = ""
+    copied_emails: tuple[str, ...] = ()

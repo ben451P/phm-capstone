@@ -6,26 +6,10 @@ from core.models import Semester, Enrollment, Member
 
 class CalendarParser:
     @staticmethod
-    def _parse_summary(summary: str) -> list[str]:
-        summary_list = summary.strip().split()
-
-        to_return = []
-
-        counter = 0
-        append_to_answer = False
-        while counter < len(summary_list) - 1:
-            if summary_list[counter].isupper() and summary_list[counter+1].isnumeric():
-                append_to_answer = True
-            if append_to_answer: to_return.append(summary_list[counter])
-            counter += 1
-        to_return.extend([""] * (3 - len(to_return)))
-        return to_return
-
-    @staticmethod
     def _parse_events(events, member: Member | None) -> list[Enrollment]:
         to_return = []
         for summary, location in events:
-            subject, course_num, section = CalendarParser._parse_summary(summary)
+            subject, course_num, section = summary.strip().split()[-3:]
             if not subject or not course_num: continue
             to_return.append(Enrollment(
                 member=member,

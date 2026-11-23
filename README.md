@@ -7,6 +7,7 @@ parsed rows to Supabase.
 
 - `core/models.py`: shared dataclasses.
 - `core/db.py`: all Supabase connections, authentication, reads, and writes.
+- `core/matching_rules.py`: default and table-specific row matching rules.
 - `integrations/`: Gmail, Sheets, and Calendar API access and Google authorization.
 - `parsers/`: raw email, sheet, and calendar data converted to shared models.
 - `pipelines/`: executable member and calendar orchestrators.
@@ -78,13 +79,49 @@ Every parsed occurrence is retained, including repeats across attachments.
 Summary parsing keeps the original behavior of excluding the final summary
 token; course numbers are converted to integers.
 
-Member attribution is left unset (`None`) because the automated sender does not
-identify the calendar owner. A caller can still pass a `Member` to
-`CalendarParser.parse_calendar`; the runner leaves that mapping for later.
-When `--member-email-column` is supplied, unattributed rows contain `null` in that
-column; the destination must allow it or ownership must be mapped before writing.
-Writes are inserts: running a pipeline again can create duplicates or hit unique
-constraints. No upsert key is assumed.
+Calendar email bodies use `<last_name>, <first_name> <semester name> - <ignored>`;
+for example, `Lozzano, Ben Fall 2026 - Urbana-Champaign Schedule`. The suffix is
+ignored. Plain text and HTML bodies are supported, including external body parts.
+
+The runner loads the member database once (`--members-table member` by default).
+It first matches addresses from the Cc header or email body (including HTML mailto
+links) against database member emails. A unique email match wins regardless of the
+name or classification. If no email matches, the body must contain a value such as
+`Classification: Junior` (bold labels are supported). Candidates must match both
+last name and grade level exactly, ignoring case and surrounding whitespace only.
+Only first names are fuzzy matched within that candidate group, allowing nicknames.
+A single surname/grade candidate is accepted; multiple candidates are ranked by
+first-name similarity and require a 0.05 lead. No full-name similarity cutoff is
+used. Missing owner information, unmatched owners, or ambiguous matches skip that email's
+calendars with a message on stderr; the pipeline continues with the other emails.
+
+`--semester` controls the Gmail search window only. Each email's extracted semester
+is looked up in the `semester` table and supplies the date range for its calendar.
+The matched `Member` is attached to every parsed enrollment, and
+`--member-email-column` uses that member's database email. Semester metadata is used
+for parsing; no new enrollment database columns or schema changes are introduced.
+
+Before writing, the helper reads every page of the destination table ordered by
+`unique_id`. Member rows match when at least three of `first_name`, `last_name`,
+`email`, and `phone_number` are exactly equal. Grade level does not affect matching,
+but is updated along with any other changed input fields. Sheet order does not
+matter. Existing IDs are preserved; rows absent from the sheet are not deleted.
+Ambiguous matches stop the batch before any writes. Repeated input rows are also
+compared against the planned batch; later input values take precedence for a match.
+
+Other tables default to equality across every supplied data column except the
+primary key. Database-only columns/defaults are not compared. Identical rows are
+skipped; different rows are inserted. Consequently, calendar parsing still returns
+every occurrence, but identical enrollment payloads are stored only once. Add an
+occurrence date or event identifier to the model and payload if individual
+occurrences must remain distinct in the database.
+
+New records omit the primary key so the database allocates it. Tables must have an
+auto-generated integer `unique_id` with its sequence ahead of existing IDs (or
+configure a different primary key in their rules). No existing IDs are renumbered.
+The authenticated account must be able to read all relevant rows as well as write
+them. These sequential writes are intended for one client; they are not a transaction,
+so a database error can leave earlier writes in the batch applied.
 
 `CalendarManager.get_events` also supports direct Google Calendar reads, with
 `CalendarParser.parse_events` converting the result. The existing pipeline keeps
@@ -101,7 +138,25 @@ rows = DB_Manager.upload_data(payload, "your_table")
 `payload` can be a dictionary, dataclass, or list of either. Dates become ISO
 strings and an empty list performs no request. Nested dataclasses become nested
 JSON; relational foreign keys must be mapped explicitly by the caller. The
-helper returns inserted rows and lets authentication or database errors surface.
+helper returns only inserted or updated rows; unchanged rows are omitted. It lets
+authentication or database errors surface. Leave the primary key out of payloads.
+
+`TABLE_RULES` in `core/matching_rules.py` maps table names to `MatchingRules`
+objects. Unlisted tables use `DEFAULT_RULES`. The member runner explicitly supplies
+`MEMBER_RULES` so it works with whichever table name you pass:
+
+```python
+from core.matching_rules import MEMBER_RULES
+
+rows = DB_Manager.upload_data(members, "your_member_table", rules=MEMBER_RULES)
+```
+
+Configure `columns`, `minimum_matches`, and `primary_key` on a `MatchingRules`
+object when another table needs custom equality rules.
 
 The existing manual connection check can be run with
 `python -m tests.check_db_connection`. It reads the semester table without writing.
+
+## Design Choices
+
+- Member equality is determined by 3 matching columns: very rare instances + secretary misinput could really mess this up

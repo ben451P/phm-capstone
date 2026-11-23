@@ -5,7 +5,8 @@ from pathlib import Path
 from supabase import create_client, Client
 from dotenv import load_dotenv
 
-from core.models import Semester
+from core.models import Semester, Member
+from core.matching_rules import DEFAULT_RULES, TABLE_RULES
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -61,9 +62,30 @@ class DB_Manager:
         )
 
     @staticmethod
-    def read_data(table):
-        response = DB_Manager._get_client().table(table).select("*").execute()
-        return response.data
+    def read_data(table, primary_key="unique_id", client=None):
+        """Read every page in primary-key order."""
+        if client is None:
+            client = DB_Manager._get_client()
+        rows = []
+        while True:
+            response = (
+                client.table(table).select("*").order(primary_key)
+                .range(len(rows), len(rows) + 499).execute()
+            )
+            if not response.data:
+                return rows
+            rows.extend(response.data)
+
+    @staticmethod
+    def get_members(table="members") -> list[Member]:
+        rows = DB_Manager.read_data(table, client=DB_Manager._authenticate())
+        return [Member(
+            first_name=row["first_name"],
+            last_name=row["last_name"],
+            email=row["email"],
+            grade_level=row["grade_level"],
+            phone_number=row["phone_number"]
+        ) for row in rows]
 
     @staticmethod
     def _serialize(payload):
@@ -78,8 +100,8 @@ class DB_Manager:
         return payload
 
     @staticmethod
-    def upload_data(payload, table):
-        """Insert rows and return the stored data. Table columns must match the payload."""
+    def upload_data(payload, table, rules=None):
+        """Compare rows before writing; return only inserted or updated records."""
         payload = DB_Manager._serialize(payload)
         if payload == []:
             return []
@@ -90,5 +112,50 @@ class DB_Manager:
         if not table or not table.strip():
             raise ValueError("A table name is required")
 
-        response = DB_Manager._authenticate().table(table).insert(payload).execute()
-        return response.data
+        if rules is None:
+            rules = TABLE_RULES.get(table, DEFAULT_RULES)
+        client = DB_Manager._authenticate()
+        existing = DB_Manager.read_data(table, rules.primary_key, client)
+        planned = [dict(row) for row in existing]
+        rows = payload if isinstance(payload, list) else [payload]
+
+        # Plan the whole batch first. Matching by field values rather than list
+        # position preserves identities when the sheet is reordered.
+        for row in rows:
+            if rules.primary_key in row:
+                raise ValueError("Leave the primary key out of incoming rows; existing IDs are preserved")
+            rules.matches(row, row)
+            matches = [index for index, old in enumerate(planned) if rules.matches(old, row)]
+            if len(matches) > 1:
+                raise ValueError("Multiple rows match the incoming record; resolve the ambiguity before uploading")
+            if matches:
+                index = matches[0]
+                planned[index].update(row)
+            else:
+                planned.append(dict(row))
+
+        changes = []
+        for index, row in enumerate(planned):
+            if index < len(existing):
+                old = existing[index]
+                fields = {key: value for key, value in row.items()
+                          if key != rules.primary_key and (key not in old or old[key] != value)}
+                if fields:
+                    if old.get(rules.primary_key) is None:
+                        raise ValueError("An existing row has no primary key")
+                    changes.append((old[rules.primary_key], fields))
+            else:
+                changes.append((None, row))
+
+        stored = []
+        for unique_id, fields in changes:
+            if unique_id is None:
+                # Let the database identity/sequence allocate the next ID.
+                response = client.table(table).insert(fields).execute()
+            else:
+                response = (
+                    client.table(table).update(fields)
+                    .eq(rules.primary_key, unique_id).execute()
+                )
+            stored.extend(response.data or [])
+        return stored
