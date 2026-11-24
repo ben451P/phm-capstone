@@ -1,6 +1,6 @@
 import os
 from dataclasses import asdict, is_dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from supabase import create_client, Client
 from dotenv import load_dotenv
@@ -62,29 +62,34 @@ class DB_Manager:
         )
 
     @staticmethod
-    def read_data(table, primary_key="unique_id", client=None):
+    def read_data(table, primary_key=None, client=None):
         """Read every page in primary-key order."""
         if client is None:
             client = DB_Manager._get_client()
+        if primary_key is None:
+            primary_key = {"course": "course_id", "section": "section_id",
+                           "enrollment": ("member_id", "section_id")}.get(table, "unique_id")
         rows = []
         while True:
-            response = (
-                client.table(table).select("*").order(primary_key)
-                .range(len(rows), len(rows) + 499).execute()
-            )
+            query = client.table(table).select("*")
+            keys = (primary_key,) if isinstance(primary_key, str) else primary_key
+            for key in keys:
+                query = query.order(key)
+            response = query.range(len(rows), len(rows) + 499).execute()
             if not response.data:
                 return rows
             rows.extend(response.data)
 
     @staticmethod
-    def get_members(table="members") -> list[Member]:
+    def get_members(table="member") -> list[Member]:
         rows = DB_Manager.read_data(table, client=DB_Manager._authenticate())
         return [Member(
             first_name=row["first_name"],
             last_name=row["last_name"],
             email=row["email"],
             grade_level=row["grade_level"],
-            phone_number=row["phone_number"]
+            phone_number=row["phone_number"],
+            unique_id=row["unique_id"]
         ) for row in rows]
 
     @staticmethod
@@ -122,6 +127,8 @@ class DB_Manager:
         # Plan the whole batch first. Matching by field values rather than list
         # position preserves identities when the sheet is reordered.
         for row in rows:
+            if row.get(rules.primary_key) is None:
+                row.pop(rules.primary_key, None)
             if rules.primary_key in row:
                 raise ValueError("Leave the primary key out of incoming rows; existing IDs are preserved")
             rules.matches(row, row)
@@ -157,5 +164,120 @@ class DB_Manager:
                     client.table(table).update(fields)
                     .eq(rules.primary_key, unique_id).execute()
                 )
+            stored.extend(response.data or [])
+        return stored
+
+    @staticmethod
+    def course_key(course):
+        return (course.semester.year, course.semester.season.lower(), course.subject.upper(), course.course_num)
+
+    @staticmethod
+    def get_semester_id(semester):
+        response = (DB_Manager._authenticate().table("semester").select("unique_id")
+                    .eq("year", semester.year).eq("season", semester.season.lower()).execute())
+        if len(response.data or []) != 1 or response.data[0].get("unique_id") is None:
+            raise ValueError("Semester must have one unique_id; supply --semester-id if using a different key")
+        return str(response.data[0]["unique_id"])
+
+    @staticmethod
+    def section_key(section):
+        return (*DB_Manager.course_key(section.course), section.section_name)
+
+    @staticmethod
+    def _sync_generated_rows(rows, table, primary_key, match_columns):
+        """Read before writing and map natural keys to existing or generated IDs."""
+        planned = {}
+        for row in rows:
+            key = tuple(row[column] for column in match_columns)
+            if key in planned and planned[key] != row:
+                raise ValueError(f"Conflicting rows for {table}: {key}")
+            planned[key] = row
+        if not planned:
+            return {}
+        client = DB_Manager._authenticate()
+        existing = DB_Manager.read_data(table, primary_key, client)
+        indexed = {tuple(row[column] for column in match_columns): row for row in existing}
+        result = {}
+        new_rows = []
+        updates = []
+        for key, row in planned.items():
+            old = indexed.get(key)
+            if old is None:
+                new_rows.append(row)
+            else:
+                result[key] = old[primary_key]
+                fields = {column: value for column, value in row.items() if old.get(column) != value}
+                if fields:
+                    updates.append((old[primary_key], fields))
+        for offset in range(0, len(new_rows), 500):
+            batch = new_rows[offset:offset + 500]
+            response = client.table(table).insert(batch).execute()
+            returned = {tuple(row[column] for column in match_columns): row[primary_key]
+                        for row in response.data or []}
+            if any(tuple(row[column] for column in match_columns) not in returned for row in batch):
+                raise ValueError(f"Insert into {table} did not return all generated IDs")
+            result.update(returned)
+        for row_id, fields in updates:
+            client.table(table).update(fields).eq(primary_key, row_id).execute()
+        return result
+
+    @staticmethod
+    def upload_courses(courses, semester_id, table="course"):
+        """Match (course_code, semester_id); return generated IDs keyed by course."""
+        if not courses:
+            return {}
+        if not semester_id or len(str(semester_id)) > 20:
+            raise ValueError("Provide a semester_id of at most 20 characters")
+        if len({(course.semester.year, course.semester.season.lower()) for course in courses}) != 1:
+            raise ValueError("Upload one semester's catalog at a time")
+        rows = []
+        for course in courses:
+            code = f"{course.subject.upper()} {course.course_num}"
+            if len(code) > 20 or not course.course_name or len(course.course_name) > 255:
+                raise ValueError(f"Course code/title exceeds the schema limits: {code}")
+            rows.append({"course_code": code, "course_name": course.course_name, "semester_id": str(semester_id)})
+        ids = DB_Manager._sync_generated_rows(rows, table, "course_id", ("course_code", "semester_id"))
+        return {DB_Manager.course_key(course): ids[(f"{course.subject.upper()} {course.course_num}", str(semester_id))]
+                for course in courses}
+
+    @staticmethod
+    def upload_sections(sections, course_ids, table="section"):
+        """Match (course_id, section_name); preserve IDs when type/location change."""
+        rows = []
+        for section in sections:
+            if not section.section_name or len(section.section_name) > 20:
+                raise ValueError("Section names must contain 1–20 characters")
+            if not section.type or len(section.type) > 50:
+                raise ValueError("Section types must contain 1–50 characters")
+            rows.append({
+                "course_id": course_ids[DB_Manager.course_key(section.course)],
+                "section_name": section.section_name,
+                "type": section.type,
+                "location": section.location
+            })
+        ids = DB_Manager._sync_generated_rows(rows, table, "section_id", ("course_id", "section_name"))
+        return {DB_Manager.section_key(section): ids[(course_ids[DB_Manager.course_key(section.course)], section.section_name)]
+                for section in sections}
+
+    @staticmethod
+    def upload_enrollments(enrollments, section_ids, table="enrollment"):
+        """Insert missing member/section pairs; keep existing timestamps unchanged."""
+        planned = {}
+        for enrollment in enrollments:
+            member_id = enrollment.member.unique_id
+            if member_id is None:
+                raise ValueError("Enrollment members must be loaded from the database with unique_id")
+            section_id = section_ids[DB_Manager.section_key(enrollment.section)]
+            planned[(member_id, section_id)] = {"member_id": member_id, "section_id": section_id}
+        if not planned:
+            return []
+        client = DB_Manager._authenticate()
+        existing = DB_Manager.read_data(table, ("member_id", "section_id"), client)
+        keys = {(row["member_id"], row["section_id"]) for row in existing}
+        timestamp = datetime.now(timezone.utc).isoformat()
+        rows = [dict(row, last_updated=timestamp) for key, row in planned.items() if key not in keys]
+        stored = []
+        for offset in range(0, len(rows), 500):
+            response = client.table(table).insert(rows[offset:offset + 500]).execute()
             stored.extend(response.data or [])
         return stored

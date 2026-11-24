@@ -8,7 +8,8 @@ parsed rows to Supabase.
 - `core/models.py`: shared dataclasses.
 - `core/db.py`: all Supabase connections, authentication, reads, and writes.
 - `core/matching_rules.py`: default and table-specific row matching rules.
-- `integrations/`: Gmail, Sheets, and Calendar API access and Google authorization.
+- `integrations/`: Gmail, Sheets, Calendar, and Course Explorer API access.
+- `course_fetch.py`: compatibility entry point for Course Explorer functions.
 - `parsers/`: raw email, sheet, and calendar data converted to shared models.
 - `pipelines/`: executable member and calendar orchestrators.
 - `data/` and `secrets/`: gitignored local data and Google credentials.
@@ -55,35 +56,74 @@ Preview parsed records (these commands still fetch live source data):
 ```sh
 python -m pipelines.run_members
 python -m pipelines.run_calendar --semester "Fall 2026"
+python -m pipelines.run_courses --semester "Fall 2026"
 ```
 
 Write records after selecting tables matching the payloads:
 
 ```sh
-python -m pipelines.run_members --table YOUR_MEMBER_TABLE
+python -m pipelines.run_members --table member
+python -m pipelines.run_courses --semester "Fall 2026" --table course
 python -m pipelines.run_calendar --semester "Fall 2026" \
-  --table YOUR_ENROLLMENT_TABLE --member-email-column YOUR_EMAIL_COLUMN
+  --table enrollment --courses-table course --sections-table section
 ```
 
-The member table must accept `first_name`, `last_name`, `email`, `grade_level`, and
-`phone_number`. The enrollment table must accept `location`, `subject`,
-`course_num`, `section`, and the specified member email column. Table schemas are
-not defined in this repository: if your database uses member IDs, different
-column names, or college start years instead of grade levels, map those fields
-before uploading. No schema migrations are performed.
+The code targets the revised relational schema:
 
-Calendar runs read dates from the existing `semester` table using `season` and
-`year` and parse `.ics`/`text/calendar` attachments from all senders, including
-external automated senders. Calendar runs do not require the contact sheet.
-Every parsed occurrence is retained, including repeats across attachments.
-Summary parsing keeps the original behavior of excluding the final summary
-token; course numbers are converted to integers.
+- `member`: generated `unique_id`, names, grade level, unique email, and phone number.
+- `semester`: existing text `unique_id`, year, season, and start/end dates. Its data is
+  only read by the pipelines; no semester rows are replaced or recreated.
+- `course`: generated integer `course_id`, `course_code` (such as `CS 173`),
+  `course_name`, and `semester_id`. Matching uses `(course_code, semester_id)`.
+- `section`: generated integer `section_id`, `course_id`, `section_name`, `type`,
+  and `location`. Matching uses `(course_id, section_name)`.
+- `enrollment`: `member_id`, `section_id`, and `last_updated`. The primary key is
+  `(member_id, section_id)`; there is no enrollment `unique_id`.
+
+Catalog ingestion supports the same course code across semesters and identical
+course titles across different codes. Generated IDs are read back from insert
+responses and reused for foreign keys. Title, type, and location updates preserve
+existing IDs. All writers read first, skip unchanged records, and deduplicate inputs.
+
+`run_courses` enumerates subjects and course listings without fetching every section.
+`run_calendar` queries Course Explorer only for section codes found in member
+calendars. Metadata and section responses are cached within each run and refreshed
+on the next. API meeting types populate `Section.type`, including lecture,
+discussion, and laboratory. Multiple types are joined with ` / `, and an absent
+type becomes `unknown`. Multiple meeting locations are joined with `; `, and an
+absent location becomes `TBA`. Types are not guessed from section lettering. A course/section returning 404 or
+an unlisted section is logged and skipped without stopping other enrollments.
+404 results are cached for the run. Other API failures still surface as errors.
+
+Models use `Enrollment(member, section)`, with the course available through
+`enrollment.section.course`. Members loaded from the database retain their
+`unique_id`; sheet members have no ID until inserted. Calendar-only parsing can
+produce sections with type `unknown`; the main pipeline enriches them from the API.
+A member taking a lecture and a discussion has two enrollment rows. Repeated
+meetings and duplicate attachments do not add duplicates.
+
+Both catalog and calendar runners print before writing and preview only unless
+`--table` is supplied. Calendar writes occur in course → section → enrollment order.
+Enrollment inserts use actual member and section IDs and a UTC `last_updated`.
+Existing enrollment pairs are left unchanged, including their timestamps. Missing
+pairs are not deleted automatically when a calendar changes.
+
+`semester_id` is read from the preserved semester row's `unique_id`. An explicit
+`--semester-id "YOUR_DATABASE_KEY"` overrides this for a single semester. Without
+an override, calendar runs can resolve each email's semester separately.
+The removed `--member-email-column` option is no longer needed: enrollment writes
+use `member_id` and `section_id` directly.
+
+Calendar runs fetch `.ics`/`text/calendar` attachments from all senders, including
+external automated senders. Summary parsing uses the final three tokens as subject,
+course number, and section. Calendars are grouped by member and semester. The
+contact sheet is not required for calendar runs.
 
 Calendar email bodies use `<last_name>, <first_name> <semester name> - <ignored>`;
 for example, `Lozzano, Ben Fall 2026 - Urbana-Champaign Schedule`. The suffix is
 ignored. Plain text and HTML bodies are supported, including external body parts.
 
-The runner loads the member database once (`--members-table member` by default).
+The runner loads the `member` database table once.
 It first matches addresses from the Cc header or email body (including HTML mailto
 links) against database member emails. A unique email match wins regardless of the
 name or classification. If no email matches, the body must contain a value such as
@@ -97,9 +137,8 @@ calendars with a message on stderr; the pipeline continues with the other emails
 
 `--semester` controls the Gmail search window only. Each email's extracted semester
 is looked up in the `semester` table and supplies the date range for its calendar.
-The matched `Member` is attached to every parsed enrollment, and
-`--member-email-column` uses that member's database email. Semester metadata is used
-for parsing; no new enrollment database columns or schema changes are introduced.
+The matched database `Member` is attached to each section-level enrollment.
+Semester metadata is carried by each enrollment's section's course.
 
 Before writing, the helper reads every page of the destination table ordered by
 `unique_id`. Member rows match when at least three of `first_name`, `last_name`,
@@ -109,14 +148,12 @@ matter. Existing IDs are preserved; rows absent from the sheet are not deleted.
 Ambiguous matches stop the batch before any writes. Repeated input rows are also
 compared against the planned batch; later input values take precedence for a match.
 
-Other tables default to equality across every supplied data column except the
-primary key. Database-only columns/defaults are not compared. Identical rows are
-skipped; different rows are inserted. Consequently, calendar parsing still returns
-every occurrence, but identical enrollment payloads are stored only once. Add an
-occurrence date or event identifier to the model and payload if individual
-occurrences must remain distinct in the database.
+Tables using the generic writer default to equality across every supplied data
+column except the primary key. Database-only columns/defaults are not compared. Identical rows are
+skipped; different rows are inserted. Courses, sections, and enrollments use their
+schema-specific helpers rather than the generic writer.
 
-New records omit the primary key so the database allocates it. Tables must have an
+For the generic member writer, new records omit the primary key so the database allocates it. Tables must have an
 auto-generated integer `unique_id` with its sequence ahead of existing IDs (or
 configure a different primary key in their rules). No existing IDs are renumbered.
 The authenticated account must be able to read all relevant rows as well as write
@@ -154,9 +191,15 @@ rows = DB_Manager.upload_data(members, "your_member_table", rules=MEMBER_RULES)
 Configure `columns`, `minimum_matches`, and `primary_key` on a `MatchingRules`
 object when another table needs custom equality rules.
 
+Use `upload_courses`, `upload_sections`, and `upload_enrollments` for the relational
+pipeline. The first two return mappings containing both existing and newly generated
+IDs. `upload_enrollments` returns only newly inserted pairs.
+
 The existing manual connection check can be run with
 `python -m tests.check_db_connection`. It reads the semester table without writing.
 
 ## Design Choices
 
 - Member equality is determined by 3 matching columns: very rare instances + secretary misinput could really mess this up
+
+- Discussion parser rules may not accurately reflect

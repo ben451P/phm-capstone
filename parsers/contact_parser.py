@@ -37,7 +37,7 @@ class ContactParser:
         # Exact equality ignoring only letter case and surrounding whitespace.
         matches = [member for member in members
                    if member.last_name.strip().casefold() == info.last_name.strip().casefold()
-                   and member.grade_level.strip().casefold() == info.classification.strip().casefold()]
+                   and (member.grade_level or "").strip().casefold() == info.classification.strip().casefold()]
         if not matches:
             raise ValueError(f"No member matches last name and classification: {info.last_name}, {info.classification}")
         first = info.first_name.strip().casefold()

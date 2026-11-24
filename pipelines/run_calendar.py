@@ -4,6 +4,8 @@ import json
 import sys
 
 from core.db import DB_Manager
+from core.models import Enrollment
+from integrations.course_explorer import CourseExplorer, CourseNotFoundError
 from integrations.gmail import GmailManager
 from parsers.email_parser import EmailParser
 from parsers.calendar_parser import CalendarParser
@@ -13,20 +15,17 @@ from parsers.contact_parser import ContactParser
 def main():
     parser = argparse.ArgumentParser(description="Fetch member calendars from Gmail")
     parser.add_argument("--semester", default="Fall 2026", help="Semester date window used to search Gmail")
-    parser.add_argument("--table", help="Destination enrollment table")
-    parser.add_argument("--member-email-column", help="Enrollment column storing the member's email")
+    parser.add_argument("--table", help="Destination enrollment table; enables course and enrollment writes")
+    parser.add_argument("--sections-table", default="section", help="Destination section table")
+    parser.add_argument("--semester-id", help="Actual database semester ID for writes")
+    parser.add_argument("--courses-table", default="course", help="Destination course table")
     args = parser.parse_args()
-    if args.table and not args.member_email_column:
-        parser.error("--table requires --member-email-column to map the enrollment's member")
-    if args.member_email_column in {"location", "subject", "course_num", "section"}:
-        parser.error("The member email column must not replace an enrollment field")
-
     MEMBERS_TABLE = "member"  # Member database table for name lookup
 
     members = DB_Manager.get_members(MEMBERS_TABLE)
     search_semester = DB_Manager.get_semester_date_range(args.semester)
     semesters = {(search_semester.season, search_semester.year): search_semester}
-    events = []
+    member_calendars = {}
     for message in GmailManager.fetch_messages(search_semester):
         calendars = EmailParser.parse_email(message, GmailManager.get_attachment)
         if not calendars: continue
@@ -40,22 +39,52 @@ def main():
         if key not in semesters:
             semesters[key] = DB_Manager.get_semester_date_range(f"{info.season} {info.year}")
         semester = semesters[key]
-        for calendar in calendars:
-            events.extend(CalendarParser.parse_calendar(calendar, semester, member))
+        owner_key = (member.email.strip().casefold(), semester.season, semester.year)
+        if owner_key not in member_calendars:
+            member_calendars[owner_key] = (member, semester, [])
+        member_calendars[owner_key][2].extend(calendars)
 
-    rows = []
+    events = []
+    sections = []
+    explorer = CourseExplorer()
+    for member, semester, calendars in member_calendars.values():
+        if args.table and args.semester_id and (semester.year, semester.season) != (search_semester.year, search_semester.season):
+            raise ValueError("Run each semester separately when writing with --semester-id")
+        for parsed in CalendarParser.parse_sections(calendars, semester):
+            try:
+                section = explorer.get_section(parsed.course.subject, parsed.course.course_num, parsed.section_name, semester)
+            except CourseNotFoundError as error:
+                print(f"Skipping {parsed.course.subject} {parsed.course.course_num} {parsed.section_name} "
+                      f"for {member.email} ({semester.season} {semester.year}): {error}", file=sys.stderr)
+                continue
+            if section not in sections:
+                sections.append(section)
+            enrollment = Enrollment(member, section)
+            if enrollment not in events:
+                events.append(enrollment)
+
+    course_groups = {}
     for event in events:
-        row = asdict(event)
-        if args.member_email_column:
-            row.pop("member")
-            row[args.member_email_column] = event.member.email if event.member else None
-        rows.append(row)
+        course = event.section.course
+        key = (course.semester.year, course.semester.season.lower())
+        if key not in course_groups:
+            course_groups[key] = []
+        if course not in course_groups[key]:
+            course_groups[key].append(course)
+    rows = [asdict(event) for event in events]
+    print(json.dumps(DB_Manager._serialize(rows), indent=2))
 
     if args.table:
-        stored = DB_Manager.upload_data(rows, args.table)
-        print(f"Inserted or updated {len(stored)} enrollments")
-    else:
-        print(json.dumps(rows, indent=2))
+        semester_ids = {key: args.semester_id or DB_Manager.get_semester_id(courses[0].semester)
+                        for key, courses in course_groups.items()}
+        course_ids = {}
+        for key, courses in course_groups.items():
+            course_ids.update(DB_Manager.upload_courses(courses, semester_ids[key], args.courses_table))
+        section_ids = DB_Manager.upload_sections(sections, course_ids, args.sections_table)
+        stored_enrollments = DB_Manager.upload_enrollments(events, section_ids, args.table)
+        print(f"Resolved {len(course_ids)} courses")
+        print(f"Resolved {len(section_ids)} sections")
+        print(f"Inserted {len(stored_enrollments)} enrollments")
 
 
 if __name__ == "__main__":

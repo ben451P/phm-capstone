@@ -31,5 +31,6 @@ MEMBER_RULES = MatchingRules(
 
 # Add table-specific rules here as the other schemas are defined.
 TABLE_RULES = {
+    "member": MEMBER_RULES,
     "members": MEMBER_RULES,
 }

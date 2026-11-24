@@ -8,6 +8,7 @@ class Member:
     email: str
     grade_level: str
     phone_number: str
+    unique_id: int | None = None
 
 @dataclass
 class Semester:
@@ -18,18 +19,23 @@ class Semester:
 
 @dataclass
 class Course:
-    course_id: str
+    # course_code is <subject> <course_num>; the database generates course_id.
+    subject: str
+    course_num: int
     course_name: str
     semester: Semester
 
 @dataclass
-class Enrollment:
-    member: Member | None
+class Section:
+    section_name: str
     location: str
-    subject: str
-    course_num: int
-    section: str
+    course: Course
+    type: str = "unknown"
 
+@dataclass
+class Enrollment:
+    member: Member
+    section: Section
 
 @dataclass
 class ScheduleInfo:
