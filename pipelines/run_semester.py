@@ -1,26 +1,36 @@
-import argparse
-from datetime import date
+from datetime import date, datetime
+from functools import lru_cache
 import json
+from zoneinfo import ZoneInfo
 
+from core.config import Config
 from core.db import DB_Manager
+from core.models import Semester
 from integrations.semester import get_current_semester
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Discover the current UIUC semester and insert it if missing")
-    parser.add_argument("--date", type=date.fromisoformat, help="Override today's date (YYYY-MM-DD)")
-    parser.add_argument("--dry-run", action="store_true", help="Print the semester without accessing the database")
-    args = parser.parse_args()
+@lru_cache(maxsize=1)
+def _fetch_semester(today: date) -> Semester | None:
+    """Cache discovery for this process/date; each daily job starts fresh."""
+    return get_current_semester(today)
 
-    semester = get_current_semester(args.date)
+
+def run(today: date | None = None) -> Semester | None:
+    if today is None:
+        today = datetime.now(ZoneInfo(Config.CAMPUS_TIMEZONE)).date()
+    semester = _fetch_semester(today)
     if semester is None:
-        print("No active semester found for this date; nothing written")
-        return
+        print("No active semester found; nothing written")
+        return None
     print(json.dumps(DB_Manager._serialize(semester), indent=2))
-    if not args.dry_run:
-        inserted = DB_Manager.add_semester_if_missing(semester)
-        name = f"{semester.season.title()} {semester.year}"
-        print(f"Inserted {name}" if inserted else f"{name} already exists; left unchanged")
+    inserted = DB_Manager.add_semester_if_missing(semester)
+    name = f"{semester.season.title()} {semester.year}"
+    print(f"Inserted {name}" if inserted else f"{name} already exists; left unchanged")
+    return semester
+
+
+def main():
+    run()
 
 
 if __name__ == "__main__":

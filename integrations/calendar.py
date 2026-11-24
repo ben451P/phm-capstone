@@ -1,19 +1,16 @@
-from pathlib import Path
-from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
+from core.config import Config
 from core.models import Semester
+from integrations.google_auth import get_credentials
 
 class CalendarManager:
     @staticmethod
-    def get_events(semester: Semester, calendar_id: str = "primary") -> list[dict]:
+    def get_events(semester: Semester, calendar_id: str = Config.GOOGLE_CALENDAR_ID) -> list[dict]:
         """Fetch raw Google Calendar events. Semester dates must include a timezone."""
         if semester.start_date.utcoffset() is None or semester.end_date.utcoffset() is None:
             raise ValueError("Google Calendar requires timezone-aware semester dates")
-        token_path = Path(__file__).resolve().parents[1] / "secrets/token.json"
-        creds = Credentials.from_authorized_user_file(
-            str(token_path), ["https://www.googleapis.com/auth/calendar.readonly"]
-        )
+        creds = get_credentials(Config.CALENDAR_SCOPES)
         service = build("calendar", "v3", credentials=creds)
         events, token = [], None
         while True:

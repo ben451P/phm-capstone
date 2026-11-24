@@ -5,17 +5,19 @@ from zoneinfo import ZoneInfo
 import requests
 from bs4 import BeautifulSoup
 
-BASE_URL = "https://courses.illinois.edu/schedule"
+from core.config import Config
+
+BASE_URL = Config.SEMESTER_SCHEDULE_URL
 
 
 def get_semester_sessions(year: int, semester: str) -> list[dict]:
     """Read published session dates, using Course Explorer's URL year convention."""
     semester = semester.lower()
-    if semester not in {"spring", "summer", "fall", "winter"}:
+    if semester not in Config.SEASONS:
         raise ValueError(f"Invalid semester: {semester}")
     response = requests.get(
         f"{BASE_URL}/{year}/{semester}",
-        headers={"User-Agent": "Mozilla/5.0"}, timeout=15
+        headers={"User-Agent": Config.HTTP_USER_AGENT}, timeout=Config.SEMESTER_HTTP_TIMEOUT
     )
     response.raise_for_status()
     soup = BeautifulSoup(response.text, "html.parser")
@@ -57,7 +59,7 @@ def get_current_semester(today: date | None = None):
     from parsers.semester_parser import SemesterParser
 
     if today is None:
-        today = datetime.now(ZoneInfo("America/Chicago")).date()
+        today = datetime.now(ZoneInfo(Config.CAMPUS_TIMEZONE)).date()
     winter_year = today.year + 1 if today.month >= 7 else today.year
     candidates = [(today.year, "spring"), (today.year, "summer"),
                   (today.year, "fall"), (winter_year, "winter")]

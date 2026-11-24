@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from core.config import Config
+
 @dataclass(frozen=True)
 class MatchingRules:
     primary_key: str = "unique_id"
@@ -25,12 +27,11 @@ class MatchingRules:
 
 DEFAULT_RULES = MatchingRules()
 MEMBER_RULES = MatchingRules(
-    columns=("first_name", "last_name", "email", "phone_number"),
-    minimum_matches=3
+    columns=Config.MEMBER_MATCH_COLUMNS,
+    minimum_matches=Config.MEMBER_MINIMUM_MATCHES
 )
 
 # Add table-specific rules here as the other schemas are defined.
 TABLE_RULES = {
-    "member": MEMBER_RULES,
-    "members": MEMBER_RULES,
+    Config.MEMBER_TABLE: MEMBER_RULES,
 }

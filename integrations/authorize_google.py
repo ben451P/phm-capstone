@@ -1,5 +1,4 @@
-import os.path
-from pathlib import Path
+from core.config import Config
 
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
@@ -8,14 +7,9 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 # If modifying these scopes, delete the file ./secrets/token.json.
-ROOT = Path(__file__).resolve().parents[1]
-TOKEN_PATH = ROOT / "secrets/token.json"
-CLIENT_PATH = ROOT / "secrets/app_client_secrets.json"
-SCOPES = [
-    "https://www.googleapis.com/auth/gmail.readonly",
-    "https://www.googleapis.com/auth/spreadsheets.readonly",
-    "https://www.googleapis.com/auth/calendar.readonly",
-]
+TOKEN_PATH = Config.GOOGLE_TOKEN_PATH
+CLIENT_PATH = Config.GOOGLE_CLIENT_PATH
+SCOPES = list(Config.GOOGLE_SCOPES)
 
 
 def main():
@@ -44,7 +38,7 @@ def main():
   try:
     # Call the Gmail API
     service = build("gmail", "v1", credentials=creds)
-    results = service.users().labels().list(userId="me").execute()
+    results = service.users().labels().list(userId=Config.GMAIL_USER_ID).execute()
     labels = results.get("labels", [])
 
     if not labels:

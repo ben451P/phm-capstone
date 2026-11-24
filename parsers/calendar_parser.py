@@ -3,6 +3,7 @@ from collections import Counter
 from icalendar import Calendar
 import recurring_ical_events
 
+from core.config import Config
 from core.models import Semester, Enrollment, Member, Course, Section
 
 class CalendarParser:
@@ -48,7 +49,7 @@ class CalendarParser:
                 end = component.get("DTEND")
                 events.append((
                     str(component.get("SUMMARY", "")),
-                    str(component.get("LOCATION") or "No location specified"),
+                    str(component.get("LOCATION") or Config.UNKNOWN_LOCATION),
                     (str(start.dt) if start else "", str(end.dt) if end else "")
                 ))
         return CalendarParser._parse_sections(events, semester)
@@ -65,7 +66,7 @@ class CalendarParser:
     def parse_events(events: list[dict], semester: Semester, member: Member) -> list[Enrollment]:
         """Parse events fetched directly from Google Calendar."""
         sections = CalendarParser._parse_sections(
-            ((event.get("summary", ""), event.get("location") or "No location specified",
+            ((event.get("summary", ""), event.get("location") or Config.UNKNOWN_LOCATION,
               (event.get("start", {}).get("dateTime") or event.get("start", {}).get("date") or event.get("id", str(index)),
                event.get("end", {}).get("dateTime") or event.get("end", {}).get("date", "")))
              for index, event in enumerate(events) if event.get("status") != "cancelled"),

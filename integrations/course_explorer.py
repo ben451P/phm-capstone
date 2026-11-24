@@ -2,13 +2,14 @@ from urllib.parse import urljoin
 import requests
 import xml.etree.ElementTree as ET
 
+from core.config import Config
 from core.models import Semester, Course, Section
 
-BASE_URL = "https://courses.illinois.edu/cisapp/explorer/schedule"
+BASE_URL = Config.COURSE_EXPLORER_URL
 
 
 def fetch_xml(url: str) -> ET.Element:
-    response = requests.get(url, timeout=20)
+    response = requests.get(url, timeout=Config.COURSE_HTTP_TIMEOUT)
     response.raise_for_status()
     root = ET.fromstring(response.content)
     for element in root.iter():
@@ -32,7 +33,7 @@ def normalize_type(value: str) -> str:
         return "discussion"
     if value in {"lab", "laboratory"}:
         return "laboratory"
-    return value or "unknown"
+    return value or Config.UNKNOWN_SECTION_TYPE
 
 
 class CourseNotFoundError(ValueError):
@@ -130,7 +131,7 @@ class CourseExplorer:
                     locations.append(location)
             self.section_cache[cache_key] = Section(
                 section_name=section_name,
-                location="; ".join(locations) or "TBA",
+                location="; ".join(locations) or Config.API_UNKNOWN_LOCATION,
                 course=course,
                 type=" / ".join(sorted(types)) if types else normalize_type(get_text(detail, "type"))
             )

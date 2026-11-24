@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from datetime import datetime
 
+from core.config import Config
+
 @dataclass
 class Member:
     first_name: str
@@ -30,7 +32,7 @@ class Section:
     section_name: str
     location: str
     course: Course
-    type: str = "unknown"
+    type: str = Config.UNKNOWN_SECTION_TYPE
 
 @dataclass
 class Enrollment:

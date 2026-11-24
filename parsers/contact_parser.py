@@ -1,5 +1,6 @@
 from difflib import SequenceMatcher
 
+from core.config import Config
 from core.models import Member, ScheduleInfo
 
 class ContactParser:
@@ -47,6 +48,6 @@ class ContactParser:
             key=lambda item: item[0], reverse=True
         )
         # Nicknames can differ substantially, so do not apply a full-name threshold.
-        if len(ranked) > 1 and ranked[0][0] - ranked[1][0] < 0.05:
+        if len(ranked) > 1 and ranked[0][0] - ranked[1][0] < Config.FIRST_NAME_MATCH_MARGIN:
             raise ValueError(f"Ambiguous first-name match for {info.last_name}, {info.first_name}")
         return ranked[0][1]
