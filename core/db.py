@@ -168,6 +168,30 @@ class DB_Manager:
         return stored
 
     @staticmethod
+    def add_semester_if_missing(semester: Semester) -> bool:
+        """Insert a missing term without changing any existing semester data."""
+        season = semester.season.strip().lower()
+        if season not in {"spring", "summer", "fall", "winter"}:
+            raise ValueError(f"Invalid semester: {season}")
+        if semester.end_date < semester.start_date:
+            raise ValueError("Semester end date precedes its start date")
+        client = DB_Manager._authenticate()
+        existing = DB_Manager.read_data("semester", client=client)
+        if any(row["year"] == semester.year and row["season"].strip().lower() == season for row in existing):
+            return False
+        unique_id = f"{season.title()} {semester.year}"
+        if any(row["unique_id"] == unique_id for row in existing):
+            raise ValueError(f"Semester ID {unique_id} already belongs to a different term")
+        client.table("semester").insert({
+            "unique_id": unique_id,
+            "year": semester.year,
+            "season": season,
+            "start_date": semester.start_date.isoformat(),
+            "end_date": semester.end_date.isoformat()
+        }).execute()
+        return True
+
+    @staticmethod
     def course_key(course):
         return (course.semester.year, course.semester.season.lower(), course.subject.upper(), course.course_num)
 

@@ -49,6 +49,32 @@ The contact sheet's first row is a header. Columns A–E are first name, last na
 grade level, email, and phone number. Blank rows are skipped; missing emails fail
 with a row number. The original spreadsheet ID remains the default.
 
+## Current semester
+
+```sh
+python -m pipelines.run_semester
+```
+
+This pipeline uses the HTML session-date approach from `semester_fetch.py` to
+identify the active semester and insert it into `semester` only if missing.
+Existing rows are matched by year/season and never updated or deleted. New IDs
+use `Fall 2026`-style labels. A conflicting ID stops the insert.
+
+```sh
+python -m pipelines.run_semester --dry-run
+python -m pipelines.run_semester --date 2026-11-23 --dry-run
+```
+
+Unlike the preview-by-default course/calendar runners, this pipeline writes by
+default; `--dry-run` performs no database access. Today's date is determined in
+`America/Chicago`, the campus timezone; `--date` allows a repeatable override.
+It uses published full-term session `1` dates, or the earliest/latest session dates
+if no full-term entry exists. The final date includes the whole day. If no term
+contains the selected date, it reports no active semester and writes nothing.
+Winter uses Course Explorer's ending-year convention: Winter 2027 spans December
+2026–January 2027. HTTP errors other than missing pages and malformed date pages
+are surfaced rather than guessed. Existing semester data remains unchanged.
+
 ## Run
 
 Preview parsed records (these commands still fetch live source data):
@@ -72,7 +98,8 @@ The code targets the revised relational schema:
 
 - `member`: generated `unique_id`, names, grade level, unique email, and phone number.
 - `semester`: existing text `unique_id`, year, season, and start/end dates. Its data is
-  only read by the pipelines; no semester rows are replaced or recreated.
+  read by course/calendar pipelines; the semester pipeline only adds missing rows.
+  No existing semester rows are replaced or recreated.
 - `course`: generated integer `course_id`, `course_code` (such as `CS 173`),
   `course_name`, and `semester_id`. Matching uses `(course_code, semester_id)`.
 - `section`: generated integer `section_id`, `course_id`, `section_name`, `type`,
@@ -202,4 +229,6 @@ The existing manual connection check can be run with
 
 - Member equality is determined by 3 matching columns: very rare instances + secretary misinput could really mess this up
 
-- Discussion parser rules may not accurately reflect
+- Discussion parser rules may not accurately reflect discussion sections (edge cases break maybe)
+
+- The semester parsing pipeline follows strict syntax and matching criteria that might change with the website coursexplorer
