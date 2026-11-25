@@ -75,5 +75,3 @@ This section exists to provide some insights into some design choices that may b
 - Member equality is determined by 3 matching columns: very rare instances + secretary misinput could really mess this up
 
 - Discussion parser rules may not accurately reflect
-
-- Secrets pushed as well to branch, its fine since private repo, but can never publisize this repo

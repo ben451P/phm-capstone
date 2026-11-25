@@ -29,14 +29,16 @@ def run(semester: Semester, now: datetime | None = None):
             print(f"Skipping message {message.get('id', 'unknown')}: schedule is outside the current semester", file=sys.stderr)
             continue
         owner_key = member.unique_id
-        if owner_key not in member_calendars:
-            member_calendars[owner_key] = (member, [])
-        member_calendars[owner_key][1].extend(calendars)
+        # Each email is a complete schedule snapshot, not an incremental change.
+        received_key = (int(message["internalDate"]), message["id"])
+        previous = member_calendars.get(owner_key)
+        if previous is None or received_key > previous[2]:
+            member_calendars[owner_key] = (member, calendars, received_key)
 
     events = []
     sections = []
     explorer = CourseExplorer()
-    for member, calendars in member_calendars.values():
+    for member, calendars, _ in member_calendars.values():
         for parsed in CalendarParser.parse_sections(calendars, semester):
             try:
                 section = explorer.get_section(parsed.course.subject, parsed.course.course_num, parsed.section_name, semester)
@@ -64,7 +66,7 @@ def run(semester: Semester, now: datetime | None = None):
     stored_enrollments = DB_Manager.upload_enrollments(events, section_ids, Config.ENROLLMENT_TABLE)
     print(f"Resolved {len(course_ids)} courses")
     print(f"Resolved {len(section_ids)} sections")
-    print(f"Inserted {len(stored_enrollments)} enrollments")
+    print(f"Inserted or refreshed {len(stored_enrollments)} enrollments")
     return stored_enrollments
 
 

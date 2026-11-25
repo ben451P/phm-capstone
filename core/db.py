@@ -285,7 +285,7 @@ class DB_Manager:
 
     @staticmethod
     def upload_enrollments(enrollments, section_ids, table=Config.ENROLLMENT_TABLE):
-        """Insert missing member/section pairs; keep existing timestamps unchanged."""
+        """Refresh the submitted schedule with one timestamp, preserving omitted rows."""
         planned = {}
         for enrollment in enrollments:
             member_id = enrollment.member.unique_id
@@ -303,5 +303,11 @@ class DB_Manager:
         stored = []
         for offset in range(0, len(rows), Config.DB_BATCH_SIZE):
             response = client.table(table).insert(rows[offset:offset + Config.DB_BATCH_SIZE]).execute()
+            stored.extend(response.data or [])
+        for member_id, section_id in planned:
+            if (member_id, section_id) not in keys:
+                continue
+            response = (client.table(table).update({"last_updated": timestamp})
+                        .eq("member_id", member_id).eq("section_id", section_id).execute())
             stored.extend(response.data or [])
         return stored
