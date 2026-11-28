@@ -26,8 +26,8 @@ DO $$ BEGIN
  BEGIN PERFORM feedback_save(1,5,'Password login should not satisfy Google authentication.'); RAISE EXCEPTION SQLSTATE 'ZX001' USING MESSAGE='Non-Google write allowed'; EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL; END;
 END $$;
 RESET ROLE;
-\ir ../supabase/01_schema.sql
-\ir ../supabase/02_permissions.sql
+\ir ../supabase_scripts/01_schema.sql
+\ir ../supabase_scripts/02_permissions.sql
 SELECT set_config('request.jwt.claim.sub','',false);
 SET ROLE anon;
 DO $$ BEGIN

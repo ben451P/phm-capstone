@@ -6,6 +6,18 @@ import { renderToStaticMarkup } from 'react-dom/server'
 const server = await createServer({ server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
 try {
   const { default: FeedbackPage } = await server.ssrLoadModule('/src/components/FeedbackPage.tsx')
+  const { InstructorCards } = await server.ssrLoadModule('/src/components/ClassFeedback.tsx')
+  test('instructor cards display averages, counts, and honest empty states', () => {
+    const html = renderToStaticMarkup(createElement(InstructorCards, { stats: [
+      { instructor: 'Professor A', review_count: 25, average_rating: 4.28 },
+      { instructor: 'Professor B', review_count: 0, average_rating: null },
+      { instructor: 'Professor C', review_count: 2, average_rating: 3 },
+    ] }))
+    assert.match(html, /4.3/)
+    assert.match(html, /25 reviews/)
+    assert.match(html, /Start the conversation/)
+    assert.match(html, /Early impressions/)
+  })
   const render = session => renderToStaticMarkup(createElement(FeedbackPage, { session, signIn: createElement('button', null, 'Continue with Google') }))
   test('guests see Google sign-in without course search or review controls', () => {
     const html = render(null)

@@ -1,29 +1,32 @@
 # Class connections
 
-React + Bootstrap + TypeScript + Vite website. The web screens use semantic HTML and Bootstrap components; React Native Web remains available for existing components. Search courses, sections and labs without signing in, and view first/last names, email and phone. The UI has no member-name search; public Supabase queries can search individual visible members directly. There is no visitor identifier, fingerprint, anonymous account or tracking code. Supabase stores a normal auth session only when someone signs in.
+This branch represents the frontend React + Bootstrap user facing application. Members can search for their classes and see a list of other members in those classes, as well as the contact information for those members.
+
+Don't feel like publicly sharing your class schedule? Opt out of sharing with the privacy tab after signing in with your Illinois email.
+
+Feel like leaving a review to help out your underclassmen? Feel free to check out what your peers think of your classes and post your own thoughts in the feedback tab.
 
 ## Run
 
-Use Node 24.3+ (or 26+), `npm ci`, copy `.env.example` to `.env.local`, and set `SUPABASE_ENDPOINT` plus `SUPABASE_PUBLIC_KEY`. Run `npm run dev`. Without configuration, sample classes appear. `npm run build` exports `dist/`; `npm run lint` checks source.
+Setup the `.env` with the variables in `.env.example`. The important variables include `SUPABASE_ENDPOINT` plus `SUPABASE_PUBLIC_KEY`.
+On Node 24.3+ (or 26+) run:  
+```Bash
+npm ci
+npm run dev
+```
 
 ## Database scripts
 
-The previous integration migrations have been replaced with modified versions of your two SQL scripts. Run in this order as the Supabase database owner:
+Included are the setup scripts for creating the Supabase database.
 
-1. `supabase/01_schema.sql`: creates missing tables/indexes, preserves existing tables and rows, and adds `member.directory_visible` if absent. Renames legacy `semesters` only when `semester` is absent. Unlike the original script, it never drops tables. If the previous directory proposal was installed, existing visibility settings are copied once when the new column is added.
-2. `supabase/02_permissions.sql`: reconciles grants/RLS and defines the directory functions used by the app. Everyone can read the five tables; `member` returns only visible records. Google-authenticated users can update their own visibility via the function. Direct writes to the source tables are not granted to browser users.
+1. `supabase/01_schema.sql`: Sets up database schema
+2. `supabase/02_permissions.sql`: Sets up RLS on supabase tables
 
-Both scripts are transactional and rerunnable. Correct existing policies are retained. Conflicting old policies and grants are removed so an old unrestricted write policy cannot bypass the new permissions. This intentionally changes existing permissions when they differ, rather than skipping an incorrectly configured policy just because its name exists. Existing tables must have the columns/types from your supplied schema; these scripts do not guess destructive conversions or merge conflicting legacy tables. Duplicate semester year/season pairs or incompatible schemas cause a rollback, preserving data.
-
-The old private account records, if present, are left intact, but there is no membership-claim step. A verified Google email automatically identifies the matching member for opt-out. A mismatch needs a membership email correction by an administrator; Google sign-in cannot prove ownership of a different email. Opted-out members can still read their own privacy setting through `directory_profile`. Public member queries and section lists both hide opted-out rows. Previously copied data cannot be recalled.
-
-The original supplied permissions allowed every signed-in user to edit/delete every source table. This version grants the requested visibility operation instead. Ingestion must use a server-only Supabase service-role/secret key with password-user authentication disabled, or a separately administered ingestion role. Ordinary authenticated ingestion users will not have source-table write access. Source imports should omit `directory_visible` when updating existing members so opt-outs persist.
+If your database is partially configured, running the scripts will not destroy any of the data already present in your database.
 
 ## Google and keys
 
-Enable Google under Supabase Authentication → Providers. Create a Google OAuth Web client and put its client ID/secret **in Supabase**, not the website. Add the callback URL shown by Supabase to Google (usually `https://PROJECT.supabase.co/auth/v1/callback`), and configure your local/production site origins. Set Supabase Site URL and exact Redirect URLs, including `http://localhost:5173` for local development. See [official Google setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-google).
-
-Vite explicitly exposes only `SUPABASE_ENDPOINT` and `SUPABASE_PUBLIC_KEY` from the Supabase environment variables. Never expose service-role keys, Google secrets, database passwords or ingestion credentials. The frontend requires no custom server. Google sign-in is used only for writes; merely browsing does not sign users in.
+Follow the [official Google setup guide](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) to setup Google login with Supabase and on Cloud Console.
 
 ## Branches and hosting
 
@@ -43,10 +46,25 @@ Bootstrap supplies responsive layouts, form controls, active navigation, button 
 
 ## Feedback feature branch
 
-This branch adds a dedicated **Feedback** page in the main navigation. The page requires a Google session before course search and review controls are mounted. It searches the course catalog directly so historical courses can be reviewed even without current visible enrollments. Apply the same two SQL files in order; feedback table creation and permissions are included in them, with no additional integration script. Reviews are public and display without names. Google sign-in alone enables writing; no membership link, enrollment verification, completed-semester requirement, device tracking or fingerprint is used. One review per Google-authenticated Supabase account per course offering is stored; saving edits it, and deletion is author-only. A rating and text-length constraint remain for valid input.
+This branch adds a dedicated **Feedback** page in the main navigation. The page requires a Google session before course search and review controls are mounted. It searches the course catalog directly so historical courses can be reviewed even without current visible enrollments. Apply the same two SQL files in order; feedback table creation and permissions are included in them, with no additional integration script. Reviews are public and display without names. Google sign-in alone enables writing; no membership link, enrollment verification, completed-semester requirement, device tracking or fingerprint is used. One review per Google-authenticated Supabase account per section is stored; saving edits it, and deletion is author-only. Reviews are aggregated into one conversation for the selected course offering (class and semester). A rating and text-length constraint remain for valid input.
 
 Existing feedback from the previous prototype is preserved and associated with its Google account through the old account mapping when available. Unmapped legacy reviews remain readable but need administrator assistance to assign ownership. The public read function excludes author IDs; the database retains account ownership for edit/delete. Feedback publishes immediately. Directory opt-out hides contact details, not reviews; authors can delete reviews separately.
 
 Run `node --test tests/feedback-ui.test.mjs` to check the Google-only page gate. Run `tests/feedback.sql` after `tests/directory.sql` in the disposable test database to verify public reads, Google writes without membership/enrollment, author-only changes, and data preservation on rerun.
 
 The Feedback sign-in button remembers only the return page in sessionStorage for the OAuth round trip; it creates no visitor/device identifier. Section cards use Bootstrap stretched-link for full-card clicks and keyboard access, with a reduced-motion-aware hover lift. Member and review rows use contiguous alternating shaded blocks.
+
+
+### Section feedback and instructor summaries
+
+Apply `supabase_scripts/01_schema.sql` and then `supabase_scripts/02_permissions.sql` before deploying this frontend. Both files are required: the feedback RPC arguments and returned columns changed. `feedback_save` now receives `selected_section`; `feedback_delete` receives `selected_review`. Deploy the SQL and frontend together because the previous frontend uses the old RPC arguments.
+
+The schema adds nullable `section.instructor` text and `directory_private.feedback.section_id`. A composite foreign key ensures the feedback's section belongs to its course. New reviews require a valid section through the save function, and a unique index allows one review per author per section. Existing course-only reviews retain a null section and remain visible as “Section not recorded”; they do not affect instructor averages. When their author saves a section review for that course, it replaces their legacy unassigned review. No historical section is guessed.
+
+`feedback_stats` computes averages and counts across all reviews in the selected course offering, independently of stream pagination. Instructor cards include known instructors with no reviews; missing instructor data is labeled in the stream. Fewer than five reviews are labeled “Early impressions.” These are experience ratings, not GPA or evidence of instructor causation. Co-teaching teams use a single combined instructor label. Matching is by the stored name/team, not a canonical professor identifier, and reflects the current section metadata.
+
+The conversation supports selecting a section, adding, editing, deleting, and loading more reviews. Enrollment remains self-reported. The original private-table restrictions and Google-only writes remain in force.
+
+Run the three SQL suites in order in an empty disposable PostgreSQL database: `tests/directory.sql`, `tests/feedback.sql`, `tests/feedback-sections.sql`. The section suite covers legacy preservation, section validation, multi-section uniqueness, reruns, private access, and averages beyond the first page.
+
+The corresponding ingestion changes are in the `ingestion` worktree at `/Users/benlozzano/VS-Code-RSO/Capstone-PHM-ingestion`: the section model, Course Explorer parser, section upload payload, and course catalog pipeline now carry instructor information. Apply the schema first, then run `python -m pipelines.run_courses` from that checkout using the existing server-side ingestion credentials. This now fetches each catalog section, so a full catalog import makes substantially more API requests. Existing section IDs are preserved when instructors change. The live database and ingestion job have not been run as part of this source update.

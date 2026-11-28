@@ -97,36 +97,55 @@ GRANT EXECUTE ON FUNCTION public.directory_google_user(),public.directory_profil
 REVOKE ALL ON SCHEMA directory_private FROM PUBLIC,anon,authenticated;
 ALTER TABLE directory_private.feedback ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON directory_private.feedback FROM PUBLIC,anon,authenticated;
-CREATE OR REPLACE FUNCTION public.feedback_list(selected_course bigint,page_offset integer DEFAULT 0)
-RETURNS TABLE(id bigint,rating integer,body text,updated_at timestamptz,is_mine boolean)
+-- Return shape and parameter names changed; replace these entry points transactionally.
+DROP FUNCTION IF EXISTS public.feedback_list(bigint,integer);
+DROP FUNCTION IF EXISTS public.feedback_save(bigint,integer,text);
+DROP FUNCTION IF EXISTS public.feedback_delete(bigint);
+CREATE FUNCTION public.feedback_list(selected_course bigint,page_offset integer DEFAULT 0)
+RETURNS TABLE(id bigint,rating integer,body text,updated_at timestamptz,is_mine boolean,section_id integer,section_name text,instructor text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
-  SELECT f.id,f.rating,f.body,f.updated_at,coalesce(f.author_id=auth.uid(),false)
-  FROM directory_private.feedback f WHERE f.course_id=selected_course
+  SELECT f.id,f.rating,f.body,f.updated_at,coalesce(f.author_id=auth.uid(),false),f.section_id,s.section_name::text,s.instructor
+  FROM directory_private.feedback f LEFT JOIN public.section s ON s.section_id=f.section_id
+  WHERE f.course_id=selected_course
   ORDER BY f.updated_at DESC,f.id DESC LIMIT 20 OFFSET greatest(0,page_offset);
 $$;
-CREATE OR REPLACE FUNCTION public.feedback_save(selected_course bigint,stars integer,review_text text) RETURNS void
+CREATE OR REPLACE FUNCTION public.feedback_stats(selected_course bigint)
+RETURNS TABLE(instructor text,review_count bigint,average_rating numeric)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT s.instructor,count(f.id),round(avg(f.rating),2)
+  FROM public.section s LEFT JOIN directory_private.feedback f ON f.section_id=s.section_id
+  WHERE s.course_id=selected_course AND nullif(trim(s.instructor),'') IS NOT NULL
+  GROUP BY s.instructor ORDER BY s.instructor;
+$$;
+CREATE FUNCTION public.feedback_save(selected_section bigint,stars integer,review_text text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE target_course bigint;
 BEGIN
   IF NOT public.directory_google_user() THEN RAISE EXCEPTION 'Sign in with Google to write feedback.'; END IF;
   IF stars IS NULL OR stars NOT BETWEEN 1 AND 5 OR review_text IS NULL OR length(trim(review_text)) NOT BETWEEN 20 AND 2000 THEN
     RAISE EXCEPTION 'Choose 1–5 stars and write 20–2000 characters.';
   END IF;
-  INSERT INTO directory_private.feedback(author_id,course_id,rating,body) VALUES(auth.uid(),selected_course,stars,trim(review_text))
-    ON CONFLICT(author_id,course_id) DO UPDATE SET rating=excluded.rating,body=excluded.body,updated_at=now();
+  SELECT course_id INTO target_course FROM public.section WHERE section_id=selected_section;
+  IF target_course IS NULL THEN RAISE EXCEPTION 'Choose an existing section.'; END IF;
+  INSERT INTO directory_private.feedback(author_id,course_id,section_id,rating,body)
+  VALUES(auth.uid(),target_course,selected_section,stars,trim(review_text))
+  ON CONFLICT(author_id,section_id) DO UPDATE SET rating=excluded.rating,body=excluded.body,updated_at=now();
+  -- A new section review supersedes this author's old unassigned course review.
+  DELETE FROM directory_private.feedback WHERE author_id=auth.uid() AND course_id=target_course AND section_id IS NULL;
 END $$;
-CREATE OR REPLACE FUNCTION public.feedback_delete(selected_course bigint) RETURNS void
+CREATE FUNCTION public.feedback_delete(selected_review bigint) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
   IF NOT public.directory_google_user() THEN RAISE EXCEPTION 'Sign in with Google to delete feedback.'; END IF;
-  DELETE FROM directory_private.feedback WHERE author_id=auth.uid() AND course_id=selected_course;
-  IF NOT FOUND THEN RAISE EXCEPTION 'You have no review to delete for this course.'; END IF;
+  DELETE FROM directory_private.feedback WHERE author_id=auth.uid() AND id=selected_review;
+  IF NOT FOUND THEN RAISE EXCEPTION 'You have no review to delete.'; END IF;
 END $$;
 DO $$ BEGIN
   IF to_regprocedure('public.feedback_eligible(bigint)') IS NOT NULL THEN
     REVOKE ALL ON FUNCTION public.feedback_eligible(bigint) FROM PUBLIC,anon,authenticated;
   END IF;
 END $$;
-REVOKE ALL ON FUNCTION public.feedback_list(bigint,integer),public.feedback_save(bigint,integer,text),public.feedback_delete(bigint) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.feedback_list(bigint,integer) TO anon,authenticated;
+REVOKE ALL ON FUNCTION public.feedback_list(bigint,integer),public.feedback_stats(bigint),public.feedback_save(bigint,integer,text),public.feedback_delete(bigint) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.feedback_list(bigint,integer),public.feedback_stats(bigint) TO anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.feedback_save(bigint,integer,text),public.feedback_delete(bigint) TO authenticated;
 COMMIT;

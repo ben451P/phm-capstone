@@ -76,5 +76,19 @@ DO $$ BEGIN
     ALTER TABLE directory_private.feedback ALTER COLUMN member_id DROP NOT NULL;
   END IF;
 END $$;
-CREATE UNIQUE INDEX IF NOT EXISTS feedback_author_course_unique ON directory_private.feedback(author_id,course_id);
+
+-- Keep old course-only reviews unassigned rather than guessing their section.
+ALTER TABLE public.section ADD COLUMN IF NOT EXISTS instructor TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS section_id_course_unique ON public.section(section_id,course_id);
+ALTER TABLE directory_private.feedback ADD COLUMN IF NOT EXISTS section_id INTEGER;
+DO $$ BEGIN
+  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='directory_private.feedback'::regclass AND conname='feedback_section_course_fk') THEN
+    ALTER TABLE directory_private.feedback ADD CONSTRAINT feedback_section_course_fk
+      FOREIGN KEY(section_id,course_id) REFERENCES public.section(section_id,course_id) ON DELETE CASCADE;
+  END IF;
+END $$;
+DROP INDEX IF EXISTS directory_private.feedback_author_course_unique;
+CREATE UNIQUE INDEX IF NOT EXISTS feedback_author_section_unique ON directory_private.feedback(author_id,section_id);
+CREATE UNIQUE INDEX IF NOT EXISTS feedback_legacy_author_course_unique ON directory_private.feedback(author_id,course_id) WHERE section_id IS NULL;
+CREATE INDEX IF NOT EXISTS feedback_course_idx ON directory_private.feedback(course_id);
 COMMIT;
