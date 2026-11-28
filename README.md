@@ -1,114 +1,37 @@
-# Capstone PHM frontend
+# Class connections
 
-A beginner-friendly React + TypeScript starter, powered by Vite. It includes a responsive page and a small counter so you can see how components, typed inputs, and interactive state work together.
+React Native Web + TypeScript + Vite frontend for the existing Supabase membership database. All UI changes are on `frontend`. This targets the browser; it is not an Expo/iOS/Android build. No custom application server is needed: Supabase supplies managed Auth and PostgreSQL functions.
 
-This is a frontend only. It does not connect to a database, calendar, Gmail, or any backend yet. No API keys or environment variables are needed to run it.
+## Run
 
-## 1. Install the tools
+Use Node 24+ and run `npm ci`. Copy `.env.example` to `.env.local`, fill in the two **public** Supabase settings, then `npm run dev`. Without these settings, the app shows clearly marked sample classes and disables sign-in. Existing ingestion `.env` values are not automatically exposed or copied. `npm run build` produces `dist/`; `npm run lint` checks the source.
 
-- Install **Node.js 24 LTS** from [nodejs.org](https://nodejs.org/). Node runs the development tools; its installer also includes **npm**, which downloads the project's dependencies.
-- Install an editor such as [Visual Studio Code](https://code.visualstudio.com/).
-- If you need to clone this repository, install [Git](https://git-scm.com/). You can also download and extract the repository ZIP from GitHub.
+## Database and sign-in setup (required before live use)
 
-After installing Node, open a new terminal and run these commands one at a time:
+1. Review and run `supabase/migrations/001_directory.sql` in Supabase SQL Editor, in staging first. It targets the schema found in `ingestion:core/db.py`: singular table names, numeric member/course/section IDs, and string semester IDs. No remote migration was run by this task. Back up and compare actual types, grants, policies, exposed views, and existing RPCs first. Existing views/functions can otherwise bypass this directory's protection; audit and revoke old broad contact access.
+2. This migration revokes direct browser access to the five source tables and enables RLS. **It also prevents the existing ingestion pipeline's ordinary authenticated user from accessing them.** Move ingestion to a trusted server-only Supabase service-role/secret key (with ingestion authentication disabled), or add a tightly scoped trusted ingestion role. Never give those credentials to this frontend. Test ingestion after applying the migration.
+3. Create a Google OAuth **Web application** client. In Google configure authorized JavaScript origins for your local/production site and the authorized redirect URI shown in Supabase (normally `https://PROJECT.supabase.co/auth/v1/callback`). Enable Google in Supabase Authentication → Providers and put the Google client ID and **client secret there only**. Configure the consent screen and test users if still in testing.
+4. Set Supabase Auth Site URL to your production origin and add exact local/production callback origins to Redirect URLs, including `http://localhost:5173`. The browser uses PKCE and redirects to the origin. Google verifies the account; Supabase issues the session. See [Supabase Google setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-google).
+5. Browser variables: `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (legacy `VITE_SUPABASE_ANON_KEY` also supported). These are public build-time values. **Never use a service-role key, Google client secret, database password, or ingestion login in a `VITE_` variable.** Changing values requires rebuilding.
+6. Members sign in, open **My privacy**, then **Identify my membership**. A database function matches the verified Auth email to exactly one member. Duplicate or different emails require administrator review. After verifying ownership, an admin can insert `(user_id, member_id)` in `directory_private.accounts`; do not give members direct write access. Membership recognition is separate from Google authentication.
 
-```sh
-node --version
-npm --version
-```
+Class search accepts course, term, section and type, never names. Opening a section fetches its contacts only after membership is linked. Opt-out updates only the caller's mapping and removes their entire contact record from future section responses; ingestion cannot overwrite it. Existing browser copies cannot be recalled. As requested, unclaimed members are visible by default to verified members; obtain membership consent before launch. For opt-in instead, require an account row with `visible = true` in `directory_members`.
 
-Both should print a version number. The Node version should start with `v24.`. If you already use nvm, run `nvm install` followed by `nvm use` inside this folder; `.nvmrc` selects Node 24.
+Removing name search does not prevent scraping. The database denies direct contact-table queries, but a linked member can still enumerate sections and save returned contacts. Strong rate limits/abuse controls would require a gateway/Edge Function or other trusted service, not frontend JavaScript.
 
-## 2. Open the project
+## Free hosting recommendation
 
-If you already have this folder on your computer, open it in VS Code using **File → Open Folder**. Then choose **Terminal → New Terminal**.
+Use **Cloudflare Pages** with a Git integration, production branch `frontend`, build `npm run build`, output directory `dist`, Node 24, and the two public environment variables above. No Functions are required. The free plan currently includes 500 builds/month and 20,000 files per site ([official limits](https://developers.cloudflare.com/pages/platform/limits/)). Configure the final HTTPS domain in Supabase and Google. No deployment or account creation has been performed.
 
-If you need to clone it first, copy the repository's clone URL from GitHub's **Code** button, then run:
+## Recognizing visitors without a login
 
-```sh
-git clone YOUR_REPOSITORY_URL
-cd Capstone-PHM
-```
+- A random UUID stored in `localStorage` is a reasonable, disclosed browser identifier for convenience, but clearing storage/private browsing resets it; it does not identify a person or prove enrollment.
+- Supabase anonymous Auth provides a managed anonymous user ID and can later link an identity, but still does not prove membership. It uses Supabase's backend, not a custom server. Keep anonymous users excluded from contact access.
+- Avoid device fingerprinting: it is probabilistic, invasive, and cannot reliably enforce one-person-one-review. A browser cannot reliably supply a permanent device ID.
+- Google + verified membership email is the implemented option. A Supabase email magic link could cover members without Google accounts without a custom server.
 
-Replace `YOUR_REPOSITORY_URL` with the URL you copied. If the downloaded folder has a different name, use that name in the `cd` command. If the frontend lives on a separate branch, switch to the branch your friend shared with you before continuing.
+## Verification before launch
 
-Your terminal should now be in the folder containing `package.json`. This file lists the tools the project needs and the commands you can run.
+Use two member accounts and one unlinked Google account. Confirm unlinked/anonymous users cannot retrieve contacts or call visibility updates, direct REST queries to member/enrollment fail, one member cannot modify another's visibility, opted-out members disappear from every section, sign-out clears visible contacts, duplicate-email claiming fails, and imports preserve opt-outs. Audit pre-existing grants/views/functions. The SQL is a migration proposal until applied and tested against your actual Supabase project.
 
-## 3. Install and start
-
-Run:
-
-```sh
-npm install
-npm run dev
-```
-
-The first command downloads dependencies into `node_modules`. The second starts a local development server. Open the **Local** URL printed in the terminal, usually [http://localhost:5173](http://localhost:5173).
-
-Leave the terminal running while you work. Press **Ctrl+C** in that terminal to stop the server. To work again later, run `npm run dev`; you do not need to reinstall dependencies every time.
-
-## 4. Make your first edit
-
-1. Open `src/App.tsx` in your editor.
-2. Find `Your frontend starts here.` and replace it with your own heading.
-3. Save the file. The browser should update automatically.
-4. Open `src/index.css` to change colors, spacing, or fonts.
-5. Try the **Add one** and **Reset** buttons. Their code is in `src/components/Counter.tsx`.
-
-React builds pages from **components**: functions that return markup. Files ending in `.tsx` combine TypeScript with JSX, the HTML-like markup React uses. **Props** are inputs passed into a component, and **state** is information that can change while the page is open. The counter demonstrates both. Its value resets when you reload the page because it is not saved anywhere.
-
-To add a component, create a `.tsx` file in `src/components`, export a function from it, then import and use it in `App.tsx`, just like `<Counter initialCount={0} />`.
-
-## Where things go
-
-```text
-src/
-  components/
-    Counter.tsx      Reusable example component
-  App.tsx            Main page — start editing here
-  index.css          Styles shared by the app
-  main.tsx           Connects React to the HTML page
-public/              Static files served as-is, such as images
-index.html           HTML shell and browser-tab title
-package.json         Dependencies and runnable commands
-package-lock.json    Exact dependency versions — keep this in Git
-vite.config.ts       Development server and build configuration
-tsconfig*.json       TypeScript configuration with strict checks
-.oxlintrc.json       Code-quality checking configuration
-.nvmrc               Node version for nvm users
-```
-
-For example, place `photo.png` in `public/` and reference it as `<img src="/photo.png" alt="Describe the photo" />`.
-
-## Useful commands
-
-Run these from the folder containing `package.json`:
-
-| Command | What it does |
-| --- | --- |
-| `npm install` | Installs dependencies; use again after dependency changes |
-| `npm ci` | Installs exactly the locked versions for a reproducible setup |
-| `npm run dev` | Starts the development server with automatic updates |
-| `npm run typecheck` | Checks TypeScript types without producing a website build |
-| `npm run lint` | Checks for common code mistakes with Oxlint |
-| `npm run build` | Checks types and creates the production website in `dist/` |
-| `npm run preview` | Serves the existing production build locally for inspection |
-
-Before sharing changes, run `npm run lint` and `npm run build`. To inspect the production build, run `npm run build` followed by `npm run preview`, then open the URL it prints. Preview is a local check; deployment requires uploading `dist/` to a static website host.
-
-## Troubleshooting
-
-- **“node” or “npm” is not recognized:** install Node 24, then restart the terminal or VS Code.
-- **Cannot find `package.json`:** your terminal is in the wrong folder. Open a terminal in the project root.
-- **The page does not open:** check that `npm run dev` is still running and use the exact URL it prints. If port 5173 is busy, Vite may choose another port.
-- **Missing package or module:** run `npm install` in the project root, then restart the server.
-- **TypeScript error:** read the filename and line number in the terminal. TypeScript reports mismatched types and unused code; correct the indicated line and save.
-- **PowerShell blocks `npm.ps1`:** try `npm.cmd install` and `npm.cmd run dev`, or use a Command Prompt terminal.
-
-## Environment files and existing local folders
-
-The previous tracked Python backend files were removed for this frontend setup. Existing untracked or ignored files and folders were preserved, including local Python environments, data, secrets, and `.env` files. They are not needed to run this frontend. The backend remains available on your other Git branch.
-
-`node_modules/`, `dist/`, and local environment files are ignored by Git. Keep `package-lock.json` committed so other people get the same dependencies.
-
-If you add frontend environment settings later, Vite exposes variables prefixed with `VITE_` to browser code through `import.meta.env`. Those values are public: never put passwords, private tokens, or database credentials in them. Keep sensitive backend operations on a server.
+For a reproducible local SQL test, create an empty disposable PostgreSQL database and run `psql -v ON_ERROR_STOP=1 -d YOUR_TEST_DATABASE -f tests/directory.sql`. It creates mock Supabase roles/Auth and ingestion tables, then applies the real migration and exercises role permissions. Never run this fixture against production. Live Google OAuth still requires your project/client configuration and a real browser sign-in.
