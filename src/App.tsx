@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { View, Text, TextInput, StyleSheet, ActivityIndicator } from 'react-native'
 import { supabase, rpc } from './lib/supabase'
+import { searchSections, sectionMembers } from './lib/directory'
 import type { Section, Member, Profile } from './lib/types'
-import { Button } from './components/ui'
-import ClassFeedback from './components/ClassFeedback'
 
 const samples: Section[] = [
   { section_id: 1, course_id: 1, course_code: 'CS 124', course_name: 'Introduction to Computer Science', semester_id: 'Fall 2026', section_name: 'AL1', type: 'Lecture', location: 'Siebel Center' },
@@ -19,6 +17,7 @@ export default function App() {
   const [sectionFilter, setSectionFilter] = useState('')
   const [kind, setKind] = useState('All')
   const [results, setResults] = useState<Section[]>([])
+  const [hasMore, setHasMore] = useState(false)
   const [selected, setSelected] = useState<Section | null>(null)
   const [members, setMembers] = useState<Member[]>([])
   const [profile, setProfile] = useState<Profile | null>(null)
@@ -28,69 +27,96 @@ export default function App() {
   const request = useRef(0)
   useEffect(() => {
     if (!supabase) return
-    supabase.auth.getSession().then(({ data, error }) => { if (error) setMessage(error.message); setSession(data.session) })
-    const { data } = supabase.auth.onAuthStateChange((_event, next) => {
-      request.current++; setSession(next); setMembers([]); setSelected(null); setProfile(null); setBusy(false)
+    const { data } = supabase.auth.onAuthStateChange((event, next) => {
+      setSession(next)
+      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') {
+        request.current++; setProfile(null); setBusy(false)
+      }
     })
-    return () => { data.subscription.unsubscribe() }
+    return () => data.subscription.unsubscribe()
   }, [])
-  async function run(task: () => Promise<void>) {
-    const ticket = request.current
+  async function run(task: (ticket: number) => Promise<void>) {
+    const ticket = ++request.current
     setBusy(true); setMessage('')
-    try { await task() } catch (e) { if (ticket === request.current) setMessage(e instanceof Error ? e.message : 'Something went wrong. Please retry.') }
+    try { await task(ticket) } catch (e) { if (ticket === request.current) setMessage(e instanceof Error ? e.message : 'Something went wrong. Please retry.') }
     finally { if (ticket === request.current) setBusy(false) }
   }
+  function navigate(next: 'search' | 'privacy') {
+    request.current++; setPage(next); setSelected(null); setMembers([]); setProfile(null); setBusy(false); setMessage('')
+    if (next === 'privacy' && session) void loadProfile()
+  }
+  async function loadProfile() {
+    await run(async ticket => {
+      const rows = await rpc<Profile[]>('directory_profile')
+      if (ticket === request.current) setProfile(rows[0] ?? null)
+    })
+  }
   async function search() {
-    const ticket = ++request.current
-    await run(async () => {
-      setSelected(null); setMembers([]); setResults([]); setSearched(true)
-      const rows = supabase ? await rpc<Section[]>('directory_search', { search_text: query.trim(), term_text: term.trim(), section_text: sectionFilter.trim(), kind_text: kind === 'All' ? '' : kind }) : samples.filter(s => `${s.course_code} ${s.course_name}`.toLowerCase().includes(query.trim().toLowerCase()) && s.semester_id.toLowerCase().includes(term.toLowerCase()) && s.section_name.toLowerCase().includes(sectionFilter.toLowerCase()) && (kind === 'All' || s.type === kind))
-      if (ticket === request.current) setResults(rows)
+    if (query.trim().length < 2) return
+    await run(async ticket => {
+      setSelected(null); setMembers([]); setResults([]); setSearched(false); setHasMore(false)
+      const result = supabase ? await searchSections(supabase, { query, term, section: sectionFilter, kind }) : {
+        sections: samples.filter(s => `${s.course_code} ${s.course_name}`.toLowerCase().includes(query.trim().toLowerCase()) && s.semester_id.toLowerCase().includes(term.trim().toLowerCase()) && s.section_name.toLowerCase().includes(sectionFilter.trim().toLowerCase()) && (kind === 'All' || s.type === kind)), hasMore: false,
+      }
+      if (ticket === request.current) { setResults(result.sections); setHasMore(result.hasMore); setSearched(true) }
     })
   }
   async function openSection(section: Section) {
-    const ticket = ++request.current
     setSelected(section); setMembers([])
-    if (!supabase) return
-    await run(async () => {
-      const rows = await rpc<Member[]>('directory_members', { selected_section: section.section_id })
+    await run(async ticket => {
+      const rows = supabase ? await sectionMembers(supabase, section.section_id) : []
       if (ticket === request.current) setMembers(rows)
     })
   }
-  async function privacy() {
-    const ticket = ++request.current; setSelected(null); setMembers([]); setPage('privacy'); setMessage(''); setBusy(false)
-    if (session) await run(async () => { const rows = await rpc<Profile[]>('directory_profile'); if (ticket === request.current) setProfile(rows[0] ?? null) })
-  }
-  return <main><View style={s.shell}>
-    <View style={s.nav}><Text style={s.brand}>SALT + LIGHT <Text style={s.brandSub}> / CLASS CONNECTIONS</Text></Text><View style={s.row}>
-      <Button secondary onPress={() => { request.current++; setBusy(false); setPage('search'); setSelected(null); setMembers([]); setMessage('') }}>Find a class</Button>
-      <Button secondary onPress={() => void privacy()}>My privacy</Button>
-      {session ? <Button onPress={() => void run(async () => { const { error } = await supabase!.auth.signOut(); if (error) throw error })}>Sign out</Button> : <Button disabled={!supabase || busy} onPress={() => void run(async () => { const { error } = await supabase!.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } }); if (error) throw error })}>Continue with Google</Button>}
-    </View></View>
-    {!supabase && <View style={s.notice}><Text style={s.body}>Preview mode · Sample classes only. Add your Supabase public configuration to connect real data.</Text></View>}
-    {message && <View accessibilityRole="alert" style={s.notice}><Text style={s.body}>{message}</Text></View>}
-    {page === 'search' ? <>
-      <View style={s.hero}><Text style={s.kicker}>A FAMILIAR FACE IN EVERY CLASS</Text><Text accessibilityRole="header" style={s.title}>Find your class.{'\n'}Connect with your people.</Text><Text style={s.subtitle}>Look up a course, section, or lab to find fellow members learning alongside you.</Text></View>
-      {!selected ? <>
-        <View style={s.card}><Text accessibilityRole="header" style={s.heading}>Where are you learning?</Text><View style={s.fields}>
-          <View style={s.field}><Text style={s.label}>Course code or title</Text><TextInput accessibilityLabel="Course code or title" style={s.input} placeholder="e.g. CS 124 or Calculus" value={query} onChangeText={setQuery} onSubmitEditing={() => void search()} /></View>
-          <View style={s.field}><Text style={s.label}>Semester (optional)</Text><TextInput accessibilityLabel="Semester" style={s.input} placeholder="e.g. Fall 2026" value={term} onChangeText={setTerm} /></View>
-          <View style={s.field}><Text style={s.label}>Section (optional)</Text><TextInput accessibilityLabel="Section" style={s.input} placeholder="e.g. AL1" value={sectionFilter} onChangeText={setSectionFilter} /></View>
-        </View><View style={s.row}>{['All', 'Lecture', 'Laboratory', 'Discussion'].map(k => <Button key={k} secondary={kind !== k} onPress={() => setKind(k)}>{k}</Button>)}</View><Button disabled={busy || query.trim().length < 2} onPress={() => void search()}>Search classes</Button><Text style={s.muted}>Search by class, never by a person’s name. Enter at least two characters.</Text></View>
-        {searched && <Text accessibilityRole="header" style={s.heading}>{results.length} matching sections{results.length === 50 ? ' · Refine your search for more' : ''}</Text>}
-        {searched && !busy && results.length === 0 && <Text style={s.body}>No sections found. Try another course code or remove a filter.</Text>}
-        {results.map(section => <View key={section.section_id} style={s.result}><View style={{ flex: 1, gap: 6 }}><Text style={s.kicker}>{section.course_code} · {section.semester_id}</Text><Text style={s.heading}>{section.course_name}</Text><Text style={s.body}>{section.type} · Section {section.section_name} · {section.location || 'Location not listed'}</Text></View><Button disabled={busy} onPress={() => void openSection(section)}>View section</Button></View>)}
-      </> : <View style={s.card}><Button secondary onPress={() => { request.current++; setBusy(false); setSelected(null); setMembers([]) }}>Back to results</Button><Text style={s.kicker}>{selected.course_code} · {selected.semester_id}</Text><Text accessibilityRole="header" style={s.heading}>{selected.course_name}</Text><Text style={s.body}>{selected.type} · Section {selected.section_name}</Text>
-        <><Text style={s.muted}>Only members who have chosen to remain visible appear here.</Text>{!busy && members.length === 0 && !message && <Text style={s.body}>No visible members in this section yet.</Text>}{members.map((member, i) => <View key={i} style={s.person}><Text style={s.heading}>{member.first_name} {member.last_name}</Text><Text selectable style={s.body}>{member.email || 'Email not provided'}</Text><Text selectable style={s.body}>{member.phone_number || 'Phone not provided'}</Text></View>)}</>
-        <ClassFeedback key={`${selected.course_id}-${session?.user.id ?? 'guest'}`} courseId={selected.course_id} signedIn={!!session} />
-      </View>}
-    </> : <View style={s.card}><Text style={s.kicker}>YOU CONTROL YOUR VISIBILITY</Text><Text accessibilityRole="header" style={s.title}>My privacy</Text><Text style={s.body}>Hide your name, email, and phone from every class list. Your enrollment stays in the database. You can change this choice later.</Text>
-      {!session ? <Text style={s.body}>Sign in with the Google email on your membership record to manage your visibility.</Text> : <><Text style={s.body}>Signed in as {session.user.email}</Text>{!profile ? <Text style={s.body}>No member record matches your Google email. Ask an administrator to correct your membership email, then reopen this page.</Text> : <><Text style={s.heading}>{profile.first_name} {profile.last_name}</Text><Text style={s.body}>Your contact information is {profile.visible ? 'publicly visible' : 'hidden from class lists'}.</Text><Button disabled={busy} onPress={() => void run(async () => { const visible = !profile.visible; await rpc('directory_set_visibility', { show_contact: visible }); setProfile({ ...profile, visible }); setMessage(visible ? 'Your information is visible again.' : 'Your information is now hidden from all class lists.') })}>{profile.visible ? 'Hide my information' : 'Show my information'}</Button></>}</>}
-    </View>}
-    {busy && <ActivityIndicator accessibilityLabel="Loading" color="#245746" />}
-    <View style={s.footer}><Text style={s.muted}>Made for connection. Built around your privacy.</Text><Text style={s.muted}>Contact information is for member connections. Please respect each other’s choices.</Text></View>
-  </View></main>
+  const googleButton = <button className="btn btn-primary" disabled={!supabase || busy} onClick={() => void run(async () => {
+    const { error } = await supabase!.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } })
+    if (error) throw error
+  })}>Continue with Google</button>
+  const pageTitle = page === 'privacy' ? 'My privacy' : selected ? `${selected.course_code} · ${selected.section_name}` : 'Find a class'
+  return <div className="min-vh-100 d-flex flex-column">
+    <a className="visually-hidden-focusable position-absolute bg-white p-3" href="#main">Skip to content</a>
+    <header className="bg-white border-bottom">
+      <div className="container py-3 d-flex flex-wrap align-items-center justify-content-between gap-3">
+        <a href="#" className="d-flex align-items-center gap-3 text-decoration-none" onClick={e => { e.preventDefault(); navigate('search') }} aria-label="PHM Class Connections home">
+          <span className="brand-mark rounded-3 px-3 py-2 fw-bold fs-4" aria-hidden="true">ΨΗΜ</span>
+          <span><span className="d-block fw-bold text-primary">PSI ETA MU</span><span className="small text-body-secondary">Class Connections · UIUC</span></span>
+        </a>
+        <nav className="nav nav-pills gap-2" aria-label="Main navigation">
+          <button className={`nav-link${page === 'search' ? ' active' : ''}`} aria-current={page === 'search' ? 'page' : undefined} onClick={() => navigate('search')}>Find a class</button>
+          <button className={`nav-link${page === 'privacy' ? ' active' : ''}`} aria-current={page === 'privacy' ? 'page' : undefined} onClick={() => navigate('privacy')}>My privacy</button>
+        </nav>
+        {session ? <button className="btn btn-outline-primary" disabled={busy} onClick={() => void run(async () => { const { error } = await supabase!.auth.signOut(); if (error) throw error; setProfile(null) })}>Sign out</button> : googleButton}
+      </div>
+    </header>
+    <main id="main" className="container py-4 py-md-5 flex-grow-1">
+      <nav aria-label="Breadcrumb"><ol className="breadcrumb small mb-4"><li className="breadcrumb-item">PHM</li>{selected && <li className="breadcrumb-item"><button className="btn btn-link p-0 align-baseline small" onClick={() => { request.current++; setBusy(false); setSelected(null); setMembers([]); setMessage('') }}>Find a class</button></li>}<li className="breadcrumb-item active" aria-current="page">{pageTitle}</li></ol></nav>
+      {!supabase && <div className="alert alert-secondary">Preview mode — sample classes only. Connect Supabase to use live data.</div>}
+      {message && <div className="alert alert-info d-flex justify-content-between gap-3" role="alert"><span>{message}</span><button className="btn-close flex-shrink-0" aria-label="Dismiss message" onClick={() => setMessage('')} /></div>}
+      {page === 'search' ? selected ? <>
+        <div className="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4"><div><p className="text-primary fw-semibold mb-2">{selected.course_code} <span className="text-body-secondary fw-normal">/ {selected.semester_id}</span></p><h1 className="h2 fw-bold">{selected.course_name}</h1><p className="text-body-secondary mb-0"><span className="text-capitalize">{selected.type}</span> · Section {selected.section_name} · {selected.location || 'Location not listed'}</p></div><button className="btn btn-outline-primary" onClick={() => { request.current++; setSelected(null); setMembers([]); setBusy(false); setMessage('') }}>Back to results</button></div>
+        <section className="card border-0 shadow-sm" aria-labelledby="roster-title"><div className="card-body p-4"><h2 id="roster-title" className="h5">Members in this section {!busy && <span className="badge text-bg-light border ms-2">{members.length}</span>}</h2><p className="text-body-secondary">Contact details are public for members who have not opted out.</p>
+          {!busy && !message && members.length === 0 && <p className="mb-0">No visible members found in this section.</p>}
+          <div className="list-group member-list border rounded-3 overflow-hidden">{members.map((member, i) => <article className="list-group-item border-0 border-bottom px-3 px-md-4 py-3" key={i}><h3 className="h6 fw-bold">{member.first_name} {member.last_name}</h3><div className="row g-2 text-break"><div className="col-md-7">{member.email ? <a href={`mailto:${member.email}`}>{member.email}</a> : <span className="text-body-secondary">Email not provided</span>}</div><div className="col-md-5">{member.phone_number ? <a href={`tel:${member.phone_number.replace(/[^+\d]/g, '')}`}>{member.phone_number}</a> : <span className="text-body-secondary">Phone not provided</span>}</div></div></article>)}</div>
+        </div></section>
+      </> : <>
+        <div className="mb-4 mb-md-5"><p className="text-primary fw-semibold mb-2">BETTER TOGETHER</p><h1 className="display-5 fw-bold">Your classes. Your community.</h1><p className="lead text-body-secondary mb-0">Find PHM members in your lectures, discussions, and labs.</p></div>
+        <section className="card border-0 shadow-sm mb-4" aria-labelledby="search-title"><div className="card-body p-4">
+          <h2 id="search-title" className="h5 mb-4">Find a class</h2>
+          <form onSubmit={e => { e.preventDefault(); void search() }}>
+            <div className="row g-3 mb-3"><div className="col-md-6"><label className="form-label" htmlFor="course">Course code or title</label><input id="course" className="form-control" placeholder="e.g. CS 173 or Calculus" value={query} onChange={e => setQuery(e.target.value)} minLength={2} maxLength={100} required /></div><div className="col-md-3"><label className="form-label" htmlFor="semester">Semester <span className="text-body-secondary small">(optional)</span></label><input id="semester" className="form-control" placeholder="e.g. Fall 2026" value={term} onChange={e => setTerm(e.target.value)} /></div><div className="col-md-3"><label className="form-label" htmlFor="section">Section <span className="text-body-secondary small">(optional)</span></label><input id="section" className="form-control" placeholder="e.g. AL1" value={sectionFilter} onChange={e => setSectionFilter(e.target.value)} /></div></div>
+            <fieldset className="mb-4"><legend className="fs-6 mb-2">Class type</legend><div className="d-flex flex-wrap gap-2">{['All', 'Lecture', 'Laboratory', 'Discussion'].map(k => <span key={k}><input type="radio" className="btn-check" name="kind" id={`kind-${k}`} checked={kind === k} onChange={() => setKind(k)} /><label className="btn btn-outline-primary btn-sm" htmlFor={`kind-${k}`}>{k}</label></span>)}</div></fieldset>
+            <div className="d-flex flex-wrap gap-3 align-items-center"><button className="btn btn-primary px-4" disabled={busy || query.trim().length < 2} type="submit">{busy ? <><span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />Searching…</> : 'Search classes'}</button><span className="small text-body-secondary">Search by class, not by a member’s name.</span></div>
+          </form>
+        </div></section>
+        {searched && <section aria-labelledby="results-title"><div className="d-flex justify-content-between align-items-center mb-3"><h2 id="results-title" className="h5 mb-0">Matching sections</h2><span className="text-body-secondary small" role="status">{results.length}{hasMore ? '+' : ''} found</span></div>{hasMore && <p className="text-body-secondary">Showing 50 sections. Add a semester or section to narrow your search.</p>}{results.length === 0 && <div className="card border-0 p-4"><h3 className="h6">No matching sections with visible members</h3><p className="mb-0 text-body-secondary">Try another course code or remove a filter.</p></div>}<div className="row g-3">{results.map(section => <div key={section.section_id} className="col-12"><article className="card section-card border-0 shadow-sm"><div className="card-body p-4 d-flex flex-wrap justify-content-between align-items-center gap-3"><div><div className="d-flex flex-wrap align-items-center gap-2 mb-2"><span className="fw-bold text-primary">{section.course_code}</span><span className="badge text-bg-light border fw-normal">{section.semester_id}</span><span className="badge text-bg-light border fw-normal text-capitalize">{section.type}</span></div><h3 className="h5 mb-2">{section.course_name}</h3><p className="text-body-secondary small mb-0">Section {section.section_name} · {section.location || 'Location not listed'}</p></div><button className="btn btn-outline-primary stretched-link" disabled={busy} onClick={() => void openSection(section)}>View section<span className="visually-hidden"> {section.course_code} {section.section_name}</span></button></div></article></div>)}</div></section>}
+      </> : <>
+        <div className="mb-4"><p className="text-primary fw-semibold mb-2">YOUR INFORMATION, YOUR CHOICE</p><h1 className="display-6 fw-bold">My privacy</h1><p className="text-body-secondary">Manage whether your name and contact details appear in the directory.</p></div>
+        <section className="card border-0 shadow-sm"><div className="card-body p-4"><h2 className="h5 mb-3">Directory visibility</h2><p>Hiding your information removes your name, email, and phone from public member lists. Your enrollment stays in the database.</p>
+          {!session ? <><p className="text-body-secondary">Use the Google email on your membership record to manage your visibility.</p>{googleButton}</> : <><p className="text-body-secondary">Signed in as <strong>{session.user.email}</strong></p>{!profile ? <><p>No matching profile loaded. Your Google email must match your membership email.</p><button className="btn btn-outline-primary" disabled={busy} onClick={() => void loadProfile()}>Load my privacy settings</button></> : <><div className="border rounded-3 p-3 mb-3"><p className="fw-semibold mb-2">{profile.first_name} {profile.last_name}</p><span className={`badge ${profile.visible ? 'text-bg-light border' : 'text-bg-secondary'}`}>{profile.visible ? 'Publicly visible' : 'Hidden from the directory'}</span></div><button className="btn btn-primary" disabled={busy} onClick={() => void run(async ticket => { const visible = !profile.visible; await rpc('directory_set_visibility', { show_contact: visible }); if (ticket === request.current) { setProfile({ ...profile, visible }); setMessage(visible ? 'Your information is visible again.' : 'Your information is now hidden from public member lists.') } })}>{profile.visible ? 'Hide my information' : 'Show my information'}</button></>}</>}
+        </div></section>
+      </>}
+      {busy && (selected || page === 'privacy') && <div className="d-flex align-items-center gap-2 text-primary py-4" role="status"><span className="spinner-border spinner-border-sm" aria-hidden="true" />Loading…</div>}
+    </main>
+    <footer className="container py-4 border-top d-flex flex-wrap justify-content-between gap-2 small text-body-secondary"><span>Psi Eta Mu · University of Illinois Urbana-Champaign</span><span>Connect with care. Respect each other’s privacy.</span></footer>
+  </div>
 }
-const s = StyleSheet.create({
-  shell: { maxWidth: 1120, width: '100%', alignSelf: 'center', padding: 24, gap: 22 }, nav: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 20, paddingVertical: 15, borderBottomWidth: 1, borderColor: '#dbe4dd' }, brand: { fontSize: 18, fontWeight: '800', color: '#193f34' }, brandSub: { fontSize: 12, letterSpacing: 1 }, row: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 }, hero: { paddingVertical: 38, gap: 20 }, kicker: { fontSize: 13, letterSpacing: 1.7, fontWeight: '700', color: '#446957' }, title: { fontSize: 44, lineHeight: 50, fontWeight: '700', color: '#183e32', letterSpacing: -1.5 }, subtitle: { fontSize: 19, lineHeight: 29, color: '#53645b', maxWidth: 600 }, card: { backgroundColor: '#fff', borderRadius: 18, borderWidth: 1, borderColor: '#dae4dc', padding: 26, gap: 22 }, fields: { flexDirection: 'row', flexWrap: 'wrap', gap: 18 }, field: { flex: 1, minWidth: 200, gap: 9 }, label: { fontSize: 15, fontWeight: '600', color: '#284c3f' }, input: { borderWidth: 1, borderColor: '#b8cabe', borderRadius: 8, padding: 14, fontSize: 16, backgroundColor: '#fbfdfb' }, heading: { fontSize: 21, fontWeight: '600', color: '#1b4034' }, body: { fontSize: 16, lineHeight: 25, color: '#3c5448' }, muted: { fontSize: 14, lineHeight: 22, color: '#5b6b61' }, result: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 22, padding: 24, backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#dbe4dd' }, person: { gap: 8, paddingVertical: 18, borderTopWidth: 1, borderColor: '#e1e8e2' }, notice: { padding: 18, borderRadius: 10, backgroundColor: '#edf1d9' }, footer: { gap: 5, paddingVertical: 30, borderTopWidth: 1, borderColor: '#dbe4dd' },
-})
