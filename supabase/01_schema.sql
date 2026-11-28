@@ -56,4 +56,25 @@ DO $$ BEGIN
     END IF;
   END IF;
 END $$;
+
+-- Feedback branch only. Existing reviews are preserved if the earlier prototype ran.
+CREATE SCHEMA IF NOT EXISTS directory_private;
+CREATE TABLE IF NOT EXISTS directory_private.feedback (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  author_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+  course_id BIGINT NOT NULL REFERENCES public.course(course_id) ON DELETE CASCADE,
+  rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+  body TEXT NOT NULL CHECK(length(trim(body)) BETWEEN 20 AND 2000),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE directory_private.feedback ADD COLUMN IF NOT EXISTS author_id UUID REFERENCES auth.users(id) ON DELETE CASCADE;
+DO $$ BEGIN
+  IF EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='directory_private' AND table_name='feedback' AND column_name='member_id') THEN
+    IF to_regclass('directory_private.accounts') IS NOT NULL THEN
+      UPDATE directory_private.feedback f SET author_id=a.user_id FROM directory_private.accounts a WHERE f.member_id=a.member_id AND f.author_id IS NULL;
+    END IF;
+    ALTER TABLE directory_private.feedback ALTER COLUMN member_id DROP NOT NULL;
+  END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS feedback_author_course_unique ON directory_private.feedback(author_id,course_id);
 COMMIT;

@@ -34,3 +34,11 @@ Cloudflare Pages remains the recommended free static host: production branch `fr
 ## Tests
 
 Run `npm run build` and `npm run lint`. In an empty disposable PostgreSQL database, run `psql -v ON_ERROR_STOP=1 -d TEST_DATABASE -f tests/directory.sql`. This creates mock Supabase Auth, applies the actual scripts repeatedly, and tests public reads, preservation of rows/opt-outs/policies, Google-only visibility changes and denial of direct writes. Never run test fixtures on production. Live Google login requires configured credentials and a browser check.
+
+## Feedback feature branch
+
+This branch adds feedback to each class section. Apply the same two SQL files in order; feedback table creation and permissions are included in them, with no additional integration script. Reviews are public and display without names. Google sign-in alone enables writing; no membership link, enrollment verification, completed-semester requirement, device tracking or fingerprint is used. One review per Google-authenticated Supabase account per course offering is stored; saving edits it, and deletion is author-only. A rating and text-length constraint remain for valid input.
+
+Existing feedback from the previous prototype is preserved and associated with its Google account through the old account mapping when available. Unmapped legacy reviews remain readable but need administrator assistance to assign ownership. The public read function excludes author IDs; the database retains account ownership for edit/delete. Feedback publishes immediately. Directory opt-out hides contact details, not reviews; authors can delete reviews separately.
+
+Run `tests/feedback.sql` after `tests/directory.sql` in the disposable test database to verify public reads, Google writes without membership/enrollment, author-only changes, and data preservation on rerun.

@@ -92,4 +92,41 @@ END $$;
 REVOKE ALL ON FUNCTION public.directory_google_user(),public.directory_profile(),public.directory_set_visibility(boolean),public.directory_search(text,text,text,text),public.directory_members(bigint) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.directory_search(text,text,text,text),public.directory_members(bigint) TO anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.directory_google_user(),public.directory_profile(),public.directory_set_visibility(boolean) TO authenticated;
+
+-- Public review display; Google-only author-controlled writes.
+REVOKE ALL ON SCHEMA directory_private FROM PUBLIC,anon,authenticated;
+ALTER TABLE directory_private.feedback ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON directory_private.feedback FROM PUBLIC,anon,authenticated;
+CREATE OR REPLACE FUNCTION public.feedback_list(selected_course bigint,page_offset integer DEFAULT 0)
+RETURNS TABLE(id bigint,rating integer,body text,updated_at timestamptz,is_mine boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT f.id,f.rating,f.body,f.updated_at,coalesce(f.author_id=auth.uid(),false)
+  FROM directory_private.feedback f WHERE f.course_id=selected_course
+  ORDER BY f.updated_at DESC,f.id DESC LIMIT 20 OFFSET greatest(0,page_offset);
+$$;
+CREATE OR REPLACE FUNCTION public.feedback_save(selected_course bigint,stars integer,review_text text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  IF NOT public.directory_google_user() THEN RAISE EXCEPTION 'Sign in with Google to write feedback.'; END IF;
+  IF stars IS NULL OR stars NOT BETWEEN 1 AND 5 OR review_text IS NULL OR length(trim(review_text)) NOT BETWEEN 20 AND 2000 THEN
+    RAISE EXCEPTION 'Choose 1–5 stars and write 20–2000 characters.';
+  END IF;
+  INSERT INTO directory_private.feedback(author_id,course_id,rating,body) VALUES(auth.uid(),selected_course,stars,trim(review_text))
+    ON CONFLICT(author_id,course_id) DO UPDATE SET rating=excluded.rating,body=excluded.body,updated_at=now();
+END $$;
+CREATE OR REPLACE FUNCTION public.feedback_delete(selected_course bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  IF NOT public.directory_google_user() THEN RAISE EXCEPTION 'Sign in with Google to delete feedback.'; END IF;
+  DELETE FROM directory_private.feedback WHERE author_id=auth.uid() AND course_id=selected_course;
+  IF NOT FOUND THEN RAISE EXCEPTION 'You have no review to delete for this course.'; END IF;
+END $$;
+DO $$ BEGIN
+  IF to_regprocedure('public.feedback_eligible(bigint)') IS NOT NULL THEN
+    REVOKE ALL ON FUNCTION public.feedback_eligible(bigint) FROM PUBLIC,anon,authenticated;
+  END IF;
+END $$;
+REVOKE ALL ON FUNCTION public.feedback_list(bigint,integer),public.feedback_save(bigint,integer,text),public.feedback_delete(bigint) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.feedback_list(bigint,integer) TO anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.feedback_save(bigint,integer,text),public.feedback_delete(bigint) TO authenticated;
 COMMIT;
