@@ -1,56 +1,67 @@
--- Run only in an empty disposable local PostgreSQL database, never production.
+-- Empty disposable local PostgreSQL database only, never production.
 \set ON_ERROR_STOP on
-do $$ begin
- if not exists(select 1 from pg_roles where rolname = 'anon') then create role anon; end if;
- if not exists(select 1 from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
-end $$;
-create schema auth;
-create table auth.users(id uuid primary key, email text, email_confirmed_at timestamptz);
-create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid $$;
-create table public.member(unique_id bigint primary key, first_name text, last_name text, email text, phone_number text);
-create table public.semester(unique_id text primary key, end_date date);
-create table public.course(course_id bigint primary key, course_code text, course_name text, semester_id text references semester(unique_id));
-create table public.section(section_id bigint primary key, course_id bigint references course(course_id), section_name text, type text, location text);
-create table public.enrollment(member_id bigint references member(unique_id), section_id bigint references section(section_id));
-\ir ../supabase/migrations/001_directory.sql
-insert into auth.users values ('00000000-0000-0000-0000-000000000001','one@example.com',now()), ('00000000-0000-0000-0000-000000000002','two@example.com',now()), ('00000000-0000-0000-0000-000000000003','stranger@example.com',now());
-insert into member values (1,'One','Member','one@example.com','111'),(2,'Two','Member','two@example.com','222');
-insert into semester values ('Fall 2025','2025-12-20');
-insert into course values (1,'CS 124','Computer Science','Fall 2025');
-insert into section values (1,1,'AL1','Lecture','Hall'),(2,1,'LAB','Laboratory','Lab');
-insert into enrollment values(1,1),(2,1),(2,2);
-set role anon;
-do $$ begin
- if (select count(*) from public.directory_search('CS')) <> 2 then raise exception 'Search failed'; end if;
- begin perform * from public.member; raise exception 'Direct contacts exposed'; exception when insufficient_privilege then null; end;
- begin perform * from public.directory_members(1); raise exception 'Anonymous contacts exposed'; exception when insufficient_privilege then null; end;
-end $$;
-reset role;
-set role authenticated;
-select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
-select public.directory_claim();
-do $$ begin if (select count(*) from public.directory_members(1)) <> 2 then raise exception 'Roster failed'; end if; end $$;
-select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',false);
-select public.directory_claim();
-select public.directory_set_visibility(false);
-select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
-do $$ begin
- if (select count(*) from public.directory_members(1)) <> 1 then raise exception 'Opt-out failed'; end if;
- if (select count(*) from public.directory_members(2)) <> 0 then raise exception 'Cross-section opt-out failed'; end if;
- if not (select visible from public.directory_profile()) then raise exception 'Changed other user visibility'; end if;
-end $$;
-select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000003',false);
-do $$ begin
- begin perform public.directory_claim(); raise exception sqlstate 'ZX001' using message='Unlinked user claimed membership'; exception when sqlstate 'P0001' then null; end;
- begin perform * from public.directory_members(1); raise exception sqlstate 'ZX001' using message='Unlinked user read roster'; exception when sqlstate 'P0001' then null; end;
-end $$;
-reset role;
--- Duplicate membership emails must not be claimed by a new account.
-insert into auth.users values ('00000000-0000-0000-0000-000000000004','duplicate@example.com',now());
-insert into member values (4,'Duplicate','A','duplicate@example.com',null),(5,'Duplicate','B','duplicate@example.com',null);
-set role authenticated;
-select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000004',false);
-do $$ begin
- begin perform public.directory_claim(); raise exception sqlstate 'ZX001' using message='Duplicate email claimed'; exception when sqlstate 'P0001' then null; end;
-end $$;
-reset role;
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF;
+END $$;
+CREATE SCHEMA auth;
+CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,email_confirmed_at timestamptz);
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb $$;
+GRANT USAGE ON SCHEMA auth TO anon,authenticated;
+\ir ../supabase/01_schema.sql
+INSERT INTO auth.users VALUES ('00000000-0000-0000-0000-000000000001','one@example.com',now()),('00000000-0000-0000-0000-000000000002','two@example.com',now()),('00000000-0000-0000-0000-000000000003','outside@example.com',now());
+INSERT INTO member(first_name,last_name,email) VALUES ('One','Member','one@example.com'),('Two','Member','two@example.com');
+INSERT INTO semester VALUES ('Fall 2026',2026,'fall','2026-08-20','2026-12-20');
+INSERT INTO course(course_code,course_name,semester_id) VALUES ('CS 124','Computer Science','Fall 2026');
+INSERT INTO section(course_id,section_name,type,location) VALUES(1,'AL1','Lecture','Hall');
+INSERT INTO enrollment(member_id,section_id) VALUES(1,1),(2,1);
+-- Simulate old permissive write policies and column grants from previous deployments.
+GRANT ALL ON member TO anon,authenticated;
+GRANT UPDATE(directory_visible) ON member TO authenticated;
+ALTER TABLE member ENABLE ROW LEVEL SECURITY;
+CREATE POLICY old_everything ON member FOR ALL TO authenticated USING(true) WITH CHECK(true);
+CREATE POLICY old_restrictive ON member AS RESTRICTIVE FOR SELECT TO anon USING(false);
+\ir ../supabase/02_permissions.sql
+CREATE TEMP TABLE policy_ids AS SELECT oid FROM pg_policy WHERE polrelid='public.member'::regclass;
+\ir ../supabase/01_schema.sql
+\ir ../supabase/02_permissions.sql
+DO $$ BEGIN
+ IF (SELECT count(*) FROM member) <> 2 THEN RAISE EXCEPTION 'Rerun lost records'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM policy_ids p JOIN pg_policy q ON q.oid=p.oid) THEN RAISE EXCEPTION 'Correct policy was unnecessarily replaced'; END IF;
+END $$;
+SET ROLE anon;
+DO $$ BEGIN
+ IF (SELECT count(*) FROM member WHERE first_name='One') <> 1 THEN RAISE EXCEPTION 'Public direct lookup failed'; END IF;
+ IF (SELECT count(*) FROM directory_members(1)) <> 2 THEN RAISE EXCEPTION 'Public roster failed'; END IF;
+ BEGIN PERFORM directory_set_visibility(false); RAISE EXCEPTION 'Anonymous write allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+SELECT set_config('request.jwt.claims','{"app_metadata":{"provider":"email"}}',false);
+DO $$ BEGIN
+ BEGIN PERFORM directory_set_visibility(false); RAISE EXCEPTION SQLSTATE 'ZX001' USING MESSAGE='Non-Google write allowed'; EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL; END;
+END $$;
+SELECT set_config('request.jwt.claims','{"app_metadata":{"provider":"google"}}',false);
+SELECT directory_set_visibility(false);
+DO $$ BEGIN
+ IF (SELECT visible FROM directory_profile()) THEN RAISE EXCEPTION 'Own profile did not reflect opt-out'; END IF;
+ BEGIN UPDATE member SET directory_visible=true; RAISE EXCEPTION 'Direct update allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+\ir ../supabase/01_schema.sql
+\ir ../supabase/02_permissions.sql
+SET ROLE anon;
+DO $$ BEGIN
+ IF (SELECT count(*) FROM member) <> 1 OR (SELECT count(*) FROM directory_members(1)) <> 1 THEN RAISE EXCEPTION 'Opt-out not enforced after rerun'; END IF;
+END $$;
+RESET ROLE;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000003',false);
+DO $$ BEGIN
+ BEGIN PERFORM directory_set_visibility(false); RAISE EXCEPTION SQLSTATE 'ZX001' USING MESSAGE='Unmatched account changed member'; EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL; END;
+END $$;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+SELECT directory_set_visibility(true);
+RESET ROLE;

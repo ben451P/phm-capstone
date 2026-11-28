@@ -1,0 +1,95 @@
+-- Rerunnable version of the supplied grants/policies script.
+-- Run as the Supabase database owner, after 01_schema.sql.
+BEGIN;
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+DO $$
+DECLARE table_name TEXT; policy RECORD; expected_name TEXT; expected_qual TEXT;
+BEGIN
+  FOREACH table_name IN ARRAY ARRAY['semester','member','course','section','enrollment'] LOOP
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', table_name);
+    -- Reconcile old grants, including the supplied unrestricted authenticated writes.
+    EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC, anon, authenticated', table_name);
+    -- Remove old column-level grants too: table REVOKE alone does not remove them.
+    FOR policy IN SELECT a.attname FROM pg_attribute a WHERE a.attrelid = to_regclass(format('public.%I',table_name)) AND a.attnum > 0 AND NOT a.attisdropped LOOP
+      EXECUTE format('REVOKE ALL (%I) ON public.%I FROM PUBLIC, anon, authenticated', policy.attname, table_name);
+    END LOOP;
+    EXECUTE format('GRANT SELECT ON TABLE public.%I TO anon, authenticated', table_name);
+    expected_name := 'Public access to ' || table_name;
+    expected_qual := CASE WHEN table_name = 'member' THEN 'directory_visible' ELSE 'true' END;
+    -- Keep the correct policy untouched; remove conflicting permissive/restrictive policies.
+    FOR policy IN SELECT * FROM pg_policies WHERE schemaname='public' AND tablename=table_name LOOP
+      IF policy.policyname <> expected_name OR policy.cmd <> 'SELECT' OR policy.permissive <> 'PERMISSIVE'
+         OR policy.roles <> ARRAY['anon','authenticated']::name[] OR policy.qual IS DISTINCT FROM expected_qual THEN
+        EXECUTE format('DROP POLICY %I ON public.%I', policy.policyname, table_name);
+      END IF;
+    END LOOP;
+    IF NOT EXISTS(SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename=table_name AND policyname=expected_name) THEN
+      EXECUTE format('CREATE POLICY %I ON public.%I FOR SELECT TO anon, authenticated USING (%s)', expected_name, table_name, expected_qual);
+    END IF;
+  END LOOP;
+END $$;
+-- Browser users do not insert source records; ingestion uses a server-only service key.
+DO $$ DECLARE sequence_name TEXT; target RECORD;
+BEGIN
+  FOR target IN SELECT * FROM (VALUES ('member','unique_id'),('course','course_id'),('section','section_id')) AS identifiers(table_name,column_name) LOOP
+    sequence_name := pg_get_serial_sequence(format('public.%I',target.table_name),target.column_name);
+    IF sequence_name IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON SEQUENCE %s FROM PUBLIC, anon, authenticated',sequence_name);
+    END IF;
+  END LOOP;
+END $$;
+-- Google authenticates identity; no account-linking table or claim step is required.
+CREATE OR REPLACE FUNCTION public.directory_google_user() RETURNS boolean
+LANGUAGE sql STABLE SET search_path = '' AS $$
+  SELECT auth.uid() IS NOT NULL AND coalesce(auth.jwt()->'app_metadata'->>'provider' = 'google', false);
+$$;
+CREATE OR REPLACE FUNCTION public.directory_profile()
+RETURNS TABLE(first_name text,last_name text,email text,phone_number text,visible boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT m.first_name::text,m.last_name::text,m.email::text,m.phone_number::text,m.directory_visible
+  FROM public.member m JOIN auth.users u ON lower(trim(m.email))=lower(trim(u.email))
+  WHERE u.id=auth.uid() AND u.email_confirmed_at IS NOT NULL AND public.directory_google_user();
+$$;
+CREATE OR REPLACE FUNCTION public.directory_set_visibility(show_contact boolean) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE target_id bigint; matches integer;
+BEGIN
+  IF NOT public.directory_google_user() THEN RAISE EXCEPTION 'Sign in with Google first.'; END IF;
+  IF show_contact IS NULL THEN RAISE EXCEPTION 'Choose a visibility setting.'; END IF;
+  SELECT count(*),min(m.unique_id) INTO matches,target_id
+  FROM public.member m JOIN auth.users u ON lower(trim(m.email))=lower(trim(u.email))
+  WHERE u.id=auth.uid() AND u.email_confirmed_at IS NOT NULL;
+  IF matches <> 1 THEN RAISE EXCEPTION 'Your Google email must match exactly one member record. Ask an administrator to correct your membership email.'; END IF;
+  UPDATE public.member SET directory_visible=show_contact WHERE unique_id=target_id;
+END $$;
+create or replace function public.directory_search(search_text text, term_text text default '', section_text text default '', kind_text text default '')
+returns table(section_id bigint, course_id bigint, course_code text, course_name text, semester_id text, section_name text, type text, location text)
+language sql stable security definer set search_path = '' as $$
+  select s.section_id::bigint, c.course_id::bigint, c.course_code::text, c.course_name::text, c.semester_id::text, s.section_name::text, s.type::text, s.location::text
+  from public.course c join public.section s on s.course_id = c.course_id
+  where length(trim(search_text)) between 2 and 100
+  and (strpos(lower(c.course_code), lower(trim(search_text))) > 0 or strpos(lower(c.course_name), lower(trim(search_text))) > 0)
+  and strpos(lower(c.semester_id), lower(trim(term_text))) > 0
+  and strpos(lower(s.section_name), lower(trim(section_text))) > 0
+  and (kind_text = '' or lower(s.type) = lower(kind_text)
+    or (kind_text = 'Laboratory' and lower(s.type) in ('lab', 'laboratory')))
+  order by c.semester_id desc, c.course_code, s.section_name, s.section_id limit 50;
+$$;
+CREATE OR REPLACE FUNCTION public.directory_members(selected_section bigint)
+RETURNS TABLE(first_name text,last_name text,email text,phone_number text)
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
+  SELECT m.first_name::text,m.last_name::text,m.email::text,m.phone_number::text
+  FROM public.member m WHERE m.directory_visible
+  AND EXISTS(SELECT 1 FROM public.enrollment e WHERE e.member_id=m.unique_id AND e.section_id=selected_section)
+  ORDER BY m.last_name,m.first_name,m.unique_id;
+$$;
+-- Retire the old membership-claim entry point if it was previously installed.
+DO $$ BEGIN
+  IF to_regprocedure('public.directory_claim()') IS NOT NULL THEN
+    REVOKE ALL ON FUNCTION public.directory_claim() FROM PUBLIC,anon,authenticated;
+  END IF;
+END $$;
+REVOKE ALL ON FUNCTION public.directory_google_user(),public.directory_profile(),public.directory_set_visibility(boolean),public.directory_search(text,text,text,text),public.directory_members(bigint) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.directory_search(text,text,text,text),public.directory_members(bigint) TO anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.directory_google_user(),public.directory_profile(),public.directory_set_visibility(boolean) TO authenticated;
+COMMIT;

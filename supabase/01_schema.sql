@@ -1,0 +1,59 @@
+-- Rerunnable version of the supplied schema script. Run before 02_permissions.sql.
+BEGIN;
+DO $$ BEGIN
+  IF to_regclass('public.semester') IS NULL AND to_regclass('public.semesters') IS NOT NULL THEN
+    ALTER TABLE public.semesters RENAME TO semester;
+  ELSIF to_regclass('public.semester') IS NOT NULL AND to_regclass('public.semesters') IS NOT NULL THEN
+    RAISE EXCEPTION 'Both semester and semesters exist; resolve the ambiguity without deleting data.';
+  END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS public.semester (
+  unique_id VARCHAR(20) PRIMARY KEY,
+  year INTEGER NOT NULL,
+  season TEXT NOT NULL,
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS semester_year_season_unique ON public.semester(year, season);
+-- Existing tables and rows are preserved. No DROP TABLE or CASCADE.
+CREATE TABLE IF NOT EXISTS public.member (
+  unique_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  first_name VARCHAR(100) NOT NULL,
+  last_name VARCHAR(100) NOT NULL,
+  grade_level VARCHAR(20),
+  email VARCHAR(255) NOT NULL UNIQUE,
+  phone_number VARCHAR(20)
+);
+CREATE TABLE IF NOT EXISTS public.course (
+  course_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  course_code VARCHAR(20) NOT NULL,
+  course_name VARCHAR(255) NOT NULL,
+  semester_id VARCHAR(20) NOT NULL REFERENCES public.semester(unique_id),
+  CONSTRAINT uq_course_code_semester UNIQUE(course_code, semester_id)
+);
+CREATE INDEX IF NOT EXISTS idx_course_semester ON public.course(semester_id);
+CREATE TABLE IF NOT EXISTS public.section (
+  section_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  course_id INTEGER NOT NULL REFERENCES public.course(course_id),
+  section_name VARCHAR(20) NOT NULL,
+  type VARCHAR(50) NOT NULL,
+  location TEXT NOT NULL,
+  CONSTRAINT uq_section_course_name UNIQUE(course_id, section_name)
+);
+CREATE TABLE IF NOT EXISTS public.enrollment (
+  member_id INTEGER NOT NULL REFERENCES public.member(unique_id),
+  section_id INTEGER NOT NULL REFERENCES public.section(section_id),
+  last_updated TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY(member_id, section_id)
+);
+CREATE INDEX IF NOT EXISTS idx_enrollment_section ON public.enrollment(section_id);
+-- Import old opt-outs exactly once if the previous proposal was already applied.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='member' AND column_name='directory_visible') THEN
+    ALTER TABLE public.member ADD COLUMN directory_visible BOOLEAN NOT NULL DEFAULT true;
+    IF to_regclass('directory_private.accounts') IS NOT NULL THEN
+      UPDATE public.member m SET directory_visible = a.visible FROM directory_private.accounts a WHERE a.member_id = m.unique_id;
+    END IF;
+  END IF;
+END $$;
+COMMIT;
