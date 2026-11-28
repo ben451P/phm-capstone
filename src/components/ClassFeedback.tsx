@@ -1,28 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
-import { View, Text, TextInput, StyleSheet } from 'react-native'
-import { Button } from './ui'
-import { rpc, supabase } from '../lib/supabase'
+import { rpc } from '../lib/supabase'
 type Review = { id: number; rating: number; body: string; updated_at: string; is_mine: boolean }
-export default function ClassFeedback({ courseId, signedIn }: { courseId: number; signedIn: boolean }) {
+export default function ClassFeedback({ courseId }: { courseId: number }) {
   const [reviews, setReviews] = useState<Review[]>([])
   const [rating, setRating] = useState(0)
   const [body, setBody] = useState('')
-  const [busy, setBusy] = useState(!!supabase)
+  const [busy, setBusy] = useState(true)
+  const [ready, setReady] = useState(false)
   const [message, setMessage] = useState('')
   const [more, setMore] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const lifecycle = useRef<AbortController | null>(null)
+  const editor = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     const controller = new AbortController()
     lifecycle.current = controller
-    if (supabase) {
-      rpc<Review[]>('feedback_list', { selected_course: courseId })
-        .then((rows) => { if (!controller.signal.aborted) { setReviews(rows); setMore(rows.length === 20) } })
-        .catch((e: Error) => { if (!controller.signal.aborted) setMessage(`Feedback unavailable: ${e.message}`) })
-        .finally(() => { if (!controller.signal.aborted) setBusy(false) })
-    }
+    rpc<Review[]>('feedback_list', { selected_course: courseId })
+      .then(rows => { if (!controller.signal.aborted) { setReviews(rows); setMore(rows.length === 20); setReady(true) } })
+      .catch((e: Error) => { if (!controller.signal.aborted) setMessage(e.message.includes('schema cache') ? 'Feedback is not enabled yet. Please ask an administrator to finish setting it up.' : `Feedback unavailable: ${e.message}`) })
+      .finally(() => { if (!controller.signal.aborted) setBusy(false) })
     return () => controller.abort()
-  }, [courseId, signedIn])
+  }, [courseId])
   async function act(action: 'save' | 'delete' | 'more') {
     const controller = lifecycle.current!
     setBusy(true); setMessage('')
@@ -37,17 +35,17 @@ export default function ClassFeedback({ courseId, signedIn }: { courseId: number
     } catch (e) { if (!controller.signal.aborted) setMessage(e instanceof Error ? e.message : 'Unable to update feedback. Please retry.') }
     finally { if (!controller.signal.aborted) setBusy(false) }
   }
-  return <View style={s.panel}><Text style={s.badge}>CLASS FEEDBACK · PROTOTYPE</Text><Text accessibilityRole="header" style={s.heading}>What’s it like to take this class?</Text><Text style={s.text}>Experiences from this course offering, across all sections. Reviews display without names. Administrators can identify authors.</Text>
-    <>
-      {!supabase && <Text style={s.text}>Preview mode: connect Supabase to load feedback.</Text>}
-      {message && <Text accessibilityRole="alert" style={s.text}>{message}</Text>}
-      {busy && <Text accessibilityLiveRegion="polite" style={s.text}>Loading feedback…</Text>}
-      {!busy && !message && reviews.length === 0 && <Text style={s.text}>No feedback yet. Help the next person know what to expect.</Text>}
-      {reviews.map(review => <View key={review.id} style={s.review}><Text style={s.badge}>{review.rating} / 5 · {review.is_mine ? 'Your review' : 'Member review'} · {new Date(review.updated_at).toLocaleDateString()}</Text><Text selectable style={s.text}>{review.body}</Text>{review.is_mine && <View style={s.row}><Button secondary disabled={busy} onPress={() => { setRating(review.rating); setBody(review.body); setMessage('Your review is loaded in the form below.') }}>Edit my review</Button><Button secondary disabled={busy} onPress={() => setConfirmDelete(true)}>Delete my review</Button></View>}</View>)}
-      {more && <Button secondary disabled={busy} onPress={() => void act('more')}>Load more feedback</Button>}
-      {confirmDelete && <View style={s.review}><Text style={s.text}>Delete your review for this course?</Text><View style={s.row}><Button disabled={busy} onPress={() => void act('delete')}>Confirm deletion</Button><Button secondary disabled={busy} onPress={() => setConfirmDelete(false)}>Cancel</Button></View></View>}
-      {signedIn ? <View style={s.form}><Text accessibilityRole="header" style={s.heading}>Share your experience</Text><Text style={s.text}>Share feedback for a class you have taken. Saving replaces your previous review for this offering. Enrollment is self-reported.</Text><Text style={s.text}>Overall rating</Text><View style={s.row}>{[1, 2, 3, 4, 5].map(n => <Button key={n} secondary={n !== rating} disabled={busy} onPress={() => setRating(n)}>{`${n} / 5`}</Button>)}</View><TextInput accessibilityLabel="Class feedback" multiline maxLength={2000} value={body} onChangeText={setBody} style={s.input} placeholder="What helped you learn? What would you tell a future student?" /><Text style={s.text}>{body.trim().length} / 2000 characters · minimum 20. Do not include names or contact information.</Text><Button disabled={busy || rating === 0 || body.trim().length < 20} onPress={() => void act('save')}>Save my feedback</Button></View> : !busy && <Text style={s.text}>Sign in with Google to write feedback. Reading reviews is public.</Text>}
-    </>
-  </View>
+  return <div>
+    {message && <div role="alert" className="alert alert-info">{message}</div>}
+    {busy && <div role="status" className="text-primary mb-3"><span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />Loading feedback…</div>}
+    {ready && <form className="border rounded-3 bg-body-tertiary p-3 p-md-4 mb-4" onSubmit={e => { e.preventDefault(); void act('save') }}>
+      <h3 className="h5">Share your experience</h3><p className="text-body-secondary">One review per course offering. Saving replaces your previous review. Reviews display without names; administrators can identify authors.</p>
+      <fieldset className="mb-3" disabled={busy}><legend className="fs-6">Overall rating</legend><div className="d-flex flex-wrap gap-2">{[1,2,3,4,5].map(n => <span key={n}><input className="btn-check" type="radio" name="rating" id={`rating-${n}`} checked={rating === n} onChange={() => setRating(n)} /><label className="btn btn-outline-primary" htmlFor={`rating-${n}`}>{n} / 5</label></span>)}</div></fieldset>
+      <label className="form-label" htmlFor="review-body">Your feedback</label><textarea ref={editor} id="review-body" className="form-control" rows={5} minLength={20} maxLength={2000} required disabled={busy} value={body} onChange={e => setBody(e.target.value)} aria-describedby="review-help" placeholder="What helped you learn? What would you tell a future student?" />
+      <p id="review-help" className="form-text">{body.trim().length} / 2000 characters · minimum 20. Don’t include names or contact details.</p><button className="btn btn-primary" disabled={busy || rating === 0 || body.trim().length < 20}>Save my feedback</button>
+    </form>}
+    {ready && <><h3 className="h5 mb-3">Class experiences</h3>{!busy && reviews.length === 0 && <p className="text-body-secondary">No feedback yet. Be the first to share your experience.</p>}<div className="list-group member-list overflow-hidden rounded-3">{reviews.map(review => <article key={review.id} className="list-group-item p-3 p-md-4"><p className="fw-semibold text-primary">{review.rating} / 5 · {review.is_mine ? 'Your review' : 'Member review'} <span className="fw-normal text-body-secondary">· {new Date(review.updated_at).toLocaleDateString()}</span></p><p className="text-break review-body">{review.body}</p>{review.is_mine && <div className="d-flex flex-wrap gap-2"><button className="btn btn-outline-primary btn-sm" disabled={busy} onClick={() => { setRating(review.rating); setBody(review.body); editor.current?.focus() }}>Edit my review</button><button className="btn btn-outline-danger btn-sm" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete my review</button></div>}</article>)}</div></>}
+    {more && <button className="btn btn-outline-primary mt-3" disabled={busy} onClick={() => void act('more')}>Load more feedback</button>}
+    {confirmDelete && <div className="alert alert-warning mt-3" role="alert"><p>Delete your review for this course?</p><div className="d-flex gap-2"><button className="btn btn-danger" disabled={busy} onClick={() => void act('delete')}>Confirm deletion</button><button className="btn btn-outline-secondary" disabled={busy} onClick={() => setConfirmDelete(false)}>Cancel</button></div></div>}
+  </div>
 }
-const s = StyleSheet.create({ panel: { gap: 18, paddingTop: 28, borderTopWidth: 1, borderColor: '#dbe4dd' }, heading: { fontSize: 23, fontWeight: '600', color: '#1b4034' }, badge: { fontSize: 13, fontWeight: '700', letterSpacing: 1, color: '#446957' }, text: { fontSize: 16, lineHeight: 25, color: '#3c5448' }, review: { backgroundColor: '#f3f7f3', padding: 20, borderRadius: 10, gap: 14 }, row: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 }, form: { gap: 16, paddingTop: 20 }, input: { minHeight: 140, padding: 16, borderWidth: 1, borderColor: '#b8cabe', borderRadius: 8, fontSize: 16, textAlignVertical: 'top' } })

@@ -3,6 +3,7 @@ import type { Session } from '@supabase/supabase-js'
 import { supabase, rpc } from './lib/supabase'
 import { searchSections, sectionMembers } from './lib/directory'
 import type { Section, Member, Profile } from './lib/types'
+import FeedbackPage from './components/FeedbackPage'
 
 const samples: Section[] = [
   { section_id: 1, course_id: 1, course_code: 'CS 124', course_name: 'Introduction to Computer Science', semester_id: 'Fall 2026', section_name: 'AL1', type: 'Lecture', location: 'Siebel Center' },
@@ -11,7 +12,9 @@ const samples: Section[] = [
 ]
 export default function App() {
   const [session, setSession] = useState<Session | null>(null)
-  const [page, setPage] = useState<'search' | 'privacy'>('search')
+  const [page, setPage] = useState<'search' | 'privacy' | 'feedback'>(() => {
+    try { return sessionStorage.getItem('phm:return-page') === 'feedback' ? 'feedback' : 'search' } catch { return 'search' }
+  })
   const [query, setQuery] = useState('')
   const [term, setTerm] = useState('')
   const [sectionFilter, setSectionFilter] = useState('')
@@ -26,6 +29,7 @@ export default function App() {
   const [message, setMessage] = useState('')
   const request = useRef(0)
   useEffect(() => {
+    try { sessionStorage.removeItem('phm:return-page') } catch { /* Storage may be disabled. */ }
     if (!supabase) return
     const { data } = supabase.auth.onAuthStateChange((event, next) => {
       setSession(next)
@@ -41,7 +45,7 @@ export default function App() {
     try { await task(ticket) } catch (e) { if (ticket === request.current) setMessage(e instanceof Error ? e.message : 'Something went wrong. Please retry.') }
     finally { if (ticket === request.current) setBusy(false) }
   }
-  function navigate(next: 'search' | 'privacy') {
+  function navigate(next: 'search' | 'privacy' | 'feedback') {
     request.current++; setPage(next); setSelected(null); setMembers([]); setProfile(null); setBusy(false); setMessage('')
     if (next === 'privacy' && session) void loadProfile()
   }
@@ -69,10 +73,14 @@ export default function App() {
     })
   }
   const googleButton = <button className="btn btn-primary" disabled={!supabase || busy} onClick={() => void run(async () => {
+    try {
+      if (page === 'feedback') sessionStorage.setItem('phm:return-page', 'feedback')
+      else sessionStorage.removeItem('phm:return-page')
+    } catch { /* Sign-in still works when browser storage is disabled. */ }
     const { error } = await supabase!.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } })
     if (error) throw error
   })}>Continue with Google</button>
-  const pageTitle = page === 'privacy' ? 'My privacy' : selected ? `${selected.course_code} · ${selected.section_name}` : 'Find a class'
+  const pageTitle = page === 'feedback' ? 'Class feedback' : page === 'privacy' ? 'My privacy' : selected ? `${selected.course_code} · ${selected.section_name}` : 'Find a class'
   return <div className="min-vh-100 d-flex flex-column">
     <a className="visually-hidden-focusable position-absolute bg-white p-3" href="#main">Skip to content</a>
     <header className="bg-white border-bottom">
@@ -83,6 +91,7 @@ export default function App() {
         </a>
         <nav className="nav nav-pills gap-2" aria-label="Main navigation">
           <button className={`nav-link${page === 'search' ? ' active' : ''}`} aria-current={page === 'search' ? 'page' : undefined} onClick={() => navigate('search')}>Find a class</button>
+          <button className={`nav-link${page === 'feedback' ? ' active' : ''}`} aria-current={page === 'feedback' ? 'page' : undefined} onClick={() => navigate('feedback')}>Feedback</button>
           <button className={`nav-link${page === 'privacy' ? ' active' : ''}`} aria-current={page === 'privacy' ? 'page' : undefined} onClick={() => navigate('privacy')}>My privacy</button>
         </nav>
         {session ? <button className="btn btn-outline-primary" disabled={busy} onClick={() => void run(async () => { const { error } = await supabase!.auth.signOut(); if (error) throw error; setProfile(null) })}>Sign out</button> : googleButton}
@@ -92,7 +101,7 @@ export default function App() {
       <nav aria-label="Breadcrumb"><ol className="breadcrumb small mb-4"><li className="breadcrumb-item">PHM</li>{selected && <li className="breadcrumb-item"><button className="btn btn-link p-0 align-baseline small" onClick={() => { request.current++; setBusy(false); setSelected(null); setMembers([]); setMessage('') }}>Find a class</button></li>}<li className="breadcrumb-item active" aria-current="page">{pageTitle}</li></ol></nav>
       {!supabase && <div className="alert alert-secondary">Preview mode — sample classes only. Connect Supabase to use live data.</div>}
       {message && <div className="alert alert-info d-flex justify-content-between gap-3" role="alert"><span>{message}</span><button className="btn-close flex-shrink-0" aria-label="Dismiss message" onClick={() => setMessage('')} /></div>}
-      {page === 'search' ? selected ? <>
+      {page === 'feedback' ? <FeedbackPage session={session} signIn={googleButton} /> : page === 'search' ? selected ? <>
         <div className="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4"><div><p className="text-primary fw-semibold mb-2">{selected.course_code} <span className="text-body-secondary fw-normal">/ {selected.semester_id}</span></p><h1 className="h2 fw-bold">{selected.course_name}</h1><p className="text-body-secondary mb-0"><span className="text-capitalize">{selected.type}</span> · Section {selected.section_name} · {selected.location || 'Location not listed'}</p></div><button className="btn btn-outline-primary" onClick={() => { request.current++; setSelected(null); setMembers([]); setBusy(false); setMessage('') }}>Back to results</button></div>
         <section className="card border-0 shadow-sm" aria-labelledby="roster-title"><div className="card-body p-4"><h2 id="roster-title" className="h5">Members in this section {!busy && <span className="badge text-bg-light border ms-2">{members.length}</span>}</h2><p className="text-body-secondary">Contact details are public for members who have not opted out.</p>
           {!busy && !message && members.length === 0 && <p className="mb-0">No visible members found in this section.</p>}

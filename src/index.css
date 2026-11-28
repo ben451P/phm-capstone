@@ -14,3 +14,5 @@
 .member-list .list-group-item:nth-child(even) { background-color: #f5f5fa; }
 .member-list .list-group-item:last-child { border-bottom: 0 !important; }
 @media (prefers-reduced-motion: reduce) { .section-card { transition: none; } .section-card:hover, .section-card:focus-within { transform: none; } }
+
+.review-body { white-space: pre-wrap; }
