@@ -1,10 +1,10 @@
 # Class connections
 
-React Native Web + TypeScript + Vite website. Search courses, sections and labs without signing in, and view first/last names, email and phone. The UI has no member-name search; public Supabase queries can search individual visible members directly. There is no visitor identifier, fingerprint, anonymous account or tracking code. Supabase stores a normal auth session only when someone signs in.
+React + Bootstrap + TypeScript + Vite website. The web screens use semantic HTML and Bootstrap components; React Native Web remains available for existing components. Search courses, sections and labs without signing in, and view first/last names, email and phone. The UI has no member-name search; public Supabase queries can search individual visible members directly. There is no visitor identifier, fingerprint, anonymous account or tracking code. Supabase stores a normal auth session only when someone signs in.
 
 ## Run
 
-Use Node 24.3+ (or 26+), `npm ci`, copy `.env.example` to `.env.local`, and set `VITE_SUPABASE_URL` plus `VITE_SUPABASE_PUBLISHABLE_KEY` (legacy `VITE_SUPABASE_ANON_KEY` also works). Run `npm run dev`. Without configuration, sample classes appear. `npm run build` exports `dist/`; `npm run lint` checks source.
+Use Node 24.3+ (or 26+), `npm ci`, copy `.env.example` to `.env.local`, and set `SUPABASE_ENDPOINT` plus `SUPABASE_PUBLIC_KEY`. Run `npm run dev`. Without configuration, sample classes appear. `npm run build` exports `dist/`; `npm run lint` checks source.
 
 ## Database scripts
 
@@ -23,7 +23,7 @@ The original supplied permissions allowed every signed-in user to edit/delete ev
 
 Enable Google under Supabase Authentication → Providers. Create a Google OAuth Web client and put its client ID/secret **in Supabase**, not the website. Add the callback URL shown by Supabase to Google (usually `https://PROJECT.supabase.co/auth/v1/callback`), and configure your local/production site origins. Set Supabase Site URL and exact Redirect URLs, including `http://localhost:5173` for local development. See [official Google setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-google).
 
-Only the public Supabase URL and publishable/anon key belong in `VITE_` variables. Never expose service-role keys, Google secrets, database passwords or ingestion credentials. The frontend requires no custom server. Google sign-in is used only for writes; merely browsing does not sign users in.
+Vite explicitly exposes only `SUPABASE_ENDPOINT` and `SUPABASE_PUBLIC_KEY` from the Supabase environment variables. Never expose service-role keys, Google secrets, database passwords or ingestion credentials. The frontend requires no custom server. Google sign-in is used only for writes; merely browsing does not sign users in.
 
 ## Branches and hosting
 
@@ -33,4 +33,10 @@ Cloudflare Pages remains the recommended free static host: production branch `fr
 
 ## Tests
 
-Run `npm run build` and `npm run lint`. In an empty disposable PostgreSQL database, run `psql -v ON_ERROR_STOP=1 -d TEST_DATABASE -f tests/directory.sql`. This creates mock Supabase Auth, applies the actual scripts repeatedly, and tests public reads, preservation of rows/opt-outs/policies, Google-only visibility changes and denial of direct writes. Never run test fixtures on production. Live Google login requires configured credentials and a browser check.
+Run `npm run build`, `npm run lint`, and `node --test tests/directory.test.mjs`. In an empty disposable PostgreSQL database, run `psql -v ON_ERROR_STOP=1 -d TEST_DATABASE -f tests/directory.sql`. This creates mock Supabase Auth, applies the actual scripts repeatedly, and tests public reads, preservation of rows/opt-outs/policies, Google-only visibility changes and denial of direct writes. Never run test fixtures on production. Live Google login requires configured credentials and a browser check.
+
+## Search and visual design
+
+Search directly joins `section` → `course` and `enrollment` → `member` through Supabase's table API. Inner joins return only sections with readable enrolled members, and RLS excludes opted-out members. Course code/title, semester, section and class-type filters run in the database. The UI shows up to 50 distinct sections and signals when to refine the search. Rosters query `enrollment` joined to `member` with pagination. Reading requires neither `directory_search` nor `directory_members` RPCs; Google privacy changes still use the existing privacy functions.
+
+Bootstrap supplies responsive layouts, form controls, active navigation, button hover/press/focus transitions, and loading spinners, including reduced-motion support. The small theme overrides use the supplied PHM colors: navy `#040056` (RGB 4, 0, 86) and blue `#3133AB` (RGB 49, 51, 171), with white and neutral backgrounds. No Bootstrap JavaScript bundle is needed for these React-controlled interactions.

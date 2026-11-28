@@ -1,1 +1,16 @@
-html { background: #f3f7f3; font-family: system-ui, sans-serif; } body { margin: 0; } * { box-sizing: border-box; } :focus-visible { outline: 3px solid #bb842e; outline-offset: 4px; } main { min-height: 100vh; }
+/* User-supplied PHM palette. Bootstrap supplies layout, states, and transitions. */
+:root { --bs-primary: #040056; --bs-primary-rgb: 4, 0, 86; --bs-link-color: #040056; --bs-link-hover-color: #3133ab; --bs-body-bg: #f6f6f9; }
+.brand-mark { color: #fff; background: var(--bs-primary); }
+.btn-primary { --bs-btn-bg: #040056; --bs-btn-border-color: #040056; --bs-btn-hover-bg: #3133ab; --bs-btn-hover-border-color: #3133ab; --bs-btn-active-bg: #040056; --bs-btn-active-border-color: #040056; --bs-btn-disabled-bg: #040056; --bs-btn-disabled-border-color: #040056; --bs-btn-focus-shadow-rgb: 49, 51, 171; }
+.btn-outline-primary { --bs-btn-color: #040056; --bs-btn-border-color: rgba(49, 51, 171, .3); --bs-btn-hover-bg: #040056; --bs-btn-hover-border-color: #040056; --bs-btn-active-bg: #040056; --bs-btn-active-border-color: #040056; --bs-btn-disabled-color: #3133ab; --bs-btn-disabled-border-color: rgba(49, 51, 171, .3); --bs-btn-focus-shadow-rgb: 49, 51, 171; }
+.nav-pills { --bs-nav-pills-link-active-bg: #040056; --bs-nav-link-color: #3133ab; --bs-nav-link-hover-color: #040056; }
+.form-control:focus { border-color: #3133ab; box-shadow: 0 0 0 .25rem rgba(49, 51, 171, .15); }
+
+/* Stretched-link keeps the whole card clickable with one keyboard focus target. */
+.section-card { transition: transform .18s ease, box-shadow .18s ease; }
+.section-card:has(button:not(:disabled)):hover, .section-card:focus-within { transform: translateY(-3px); box-shadow: 0 .5rem 1rem rgba(4, 0, 86, .12) !important; }
+.section-card:focus-within { outline: 2px solid #3133ab; outline-offset: 3px; }
+.member-list .list-group-item:nth-child(odd) { background-color: #ededf8; }
+.member-list .list-group-item:nth-child(even) { background-color: #f5f5fa; }
+.member-list .list-group-item:last-child { border-bottom: 0 !important; }
+@media (prefers-reduced-motion: reduce) { .section-card { transition: none; } .section-card:hover, .section-card:focus-within { transform: none; } }
