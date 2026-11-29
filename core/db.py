@@ -30,11 +30,10 @@ class DB_Manager:
         if not DB_Manager._authenticated:
             email = os.getenv("SUPABASE_EMAIL")
             password = os.getenv("SUPABASE_PASSWORD")
-            if bool(email) != bool(password):
-                raise ValueError("Set both SUPABASE_EMAIL and SUPABASE_PASSWORD")
-            if email and password:
-                client.auth.sign_in_with_password({"email": email, "password": password})
-                DB_Manager._authenticated = True
+            if not email or not password:
+                raise ValueError("Set SUPABASE_EMAIL and SUPABASE_PASSWORD for the authorized ingestion account")
+            client.auth.sign_in_with_password({"email": email, "password": password})
+            DB_Manager._authenticated = True
         return client
 
     # should receive a string in the form of "Fall 2026"
@@ -277,7 +276,8 @@ class DB_Manager:
                 "course_id": course_ids[DB_Manager.course_key(section.course)],
                 "section_name": section.section_name,
                 "type": section.type,
-                "location": section.location
+                "location": section.location,
+                "instructor": section.instructor
             })
         ids = DB_Manager._sync_generated_rows(rows, table, "section_id", ("course_id", "section_name"))
         return {DB_Manager.section_key(section): ids[(course_ids[DB_Manager.course_key(section.course)], section.section_name)]

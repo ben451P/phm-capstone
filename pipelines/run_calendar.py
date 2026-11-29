@@ -41,6 +41,8 @@ def run(semester: Semester, now: datetime | None = None):
     for member, calendars, _ in member_calendars.values():
         for parsed in CalendarParser.parse_sections(calendars, semester):
             try:
+                # Resolve only calendar-matched sections. Course Explorer supplies
+                # instructor, type, and location before the section is uploaded.
                 section = explorer.get_section(parsed.course.subject, parsed.course.course_num, parsed.section_name, semester)
             except CourseNotFoundError as error:
                 print(f"Skipping {parsed.course.subject} {parsed.course.course_num} {parsed.section_name} "
@@ -65,7 +67,7 @@ def run(semester: Semester, now: datetime | None = None):
     section_ids = DB_Manager.upload_sections(sections, course_ids, Config.SECTION_TABLE)
     stored_enrollments = DB_Manager.upload_enrollments(events, section_ids, Config.ENROLLMENT_TABLE)
     print(f"Resolved {len(course_ids)} courses")
-    print(f"Resolved {len(section_ids)} sections")
+    print(f"Resolved {len(section_ids)} sections with Course Explorer instructor information")
     print(f"Inserted or refreshed {len(stored_enrollments)} enrollments")
     return stored_enrollments
 

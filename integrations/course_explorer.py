@@ -25,6 +25,20 @@ def get_text(element, *paths) -> str:
     return ""
 
 
+def instructor_names(detail: ET.Element) -> str | None:
+    """Keep co-teaching teams together; deduplicate repeated meeting instructors."""
+    names = set()
+    for instructor in detail.findall(".//instructors/instructor"):
+        first = instructor.get("firstName", "").strip()
+        last = instructor.get("lastName", "").strip()
+        name = " ".join(part for part in (first, last) if part)
+        if not name:
+            name = " ".join("".join(instructor.itertext()).split())
+        if name and name.casefold() not in {"tba", "staff", "arranged"}:
+            names.add(name)
+    return "; ".join(sorted(names, key=str.casefold)) or None
+
+
 def normalize_type(value: str) -> str:
     value = value.strip().lower()
     if value in {"lec", "lecture"}:
@@ -133,6 +147,7 @@ class CourseExplorer:
                 section_name=section_name,
                 location="; ".join(locations) or Config.API_UNKNOWN_LOCATION,
                 course=course,
+                instructor=instructor_names(detail),
                 type=" / ".join(sorted(types)) if types else normalize_type(get_text(detail, "type"))
             )
         return self.section_cache[cache_key]

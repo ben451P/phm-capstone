@@ -75,3 +75,19 @@ This section exists to provide some insights into some design choices that may b
 - Member equality is determined by 3 matching columns: very rare instances + secretary misinput could really mess this up
 
 - Discussion parser rules may not accurately reflect
+
+
+### Section instructors
+
+Apply the frontend branch's updated `supabase_scripts/01_schema.sql` and `02_permissions.sql` before running this version. `public.section.instructor` is nullable text. Course Explorer instructor names are deduplicated and sorted; co-teaching teams are stored together, separated by semicolons. Missing/staff-only data becomes null. Section uploads preserve existing IDs while updating instructor metadata.
+
+`python -m pipelines.run_courses` imports only the semester's course catalog. Sections and instructors are fetched during `python -m pipelines.run_calendar` (also invoked by `run_daily`): each section matched from a member's calendar is resolved through Course Explorer, then uploaded with its instructor before enrollments are saved. Only matched sections are fetched; the catalog job does not require sections to be available. Use server-side ingestion credentials with write access; browser credentials do not have source-table write permission under the frontend permission script.
+
+Run `python -m unittest tests.test_instructors` to verify instructor parsing, section upload payloads, and catalog-only uploads and calendar-to-section integration. These tests mock external services and do not write to Supabase.
+
+
+### Ingestion database credentials
+
+Ingestion uses `SUPABASE_ENDPOINT`, `SUPABASE_PUBLIC_KEY`, `SUPABASE_EMAIL`, and `SUPABASE_PASSWORD` in `.env` or the process environment. Both GitHub Actions workflows use these same repository secrets. No backend secret key is required. Restart Python after changing credentials.
+
+The email/password must belong to a Supabase Auth user explicitly authorized for ingestion. Apply the frontend's `01_schema.sql` and `02_permissions.sql`, then run its `03_authorize_ingestion.sql` in the Supabase SQL editor after replacing the email placeholder with `SUPABASE_EMAIL`. This adds that user's ID to a private allowlist; RLS permits only listed accounts to insert/update source records and read hidden members. Ordinary website users cannot write source tables. Password sign-in alone does not grant write access to every account.

@@ -33,6 +33,7 @@ class Section:
     location: str
     course: Course
     type: str = Config.UNKNOWN_SECTION_TYPE
+    instructor: str | None = None
 
 @dataclass
 class Enrollment:
