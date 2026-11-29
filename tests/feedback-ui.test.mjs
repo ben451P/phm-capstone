@@ -22,11 +22,15 @@ try {
   test('semester picker supports searchable multi-term filters and single-term reviews', () => {
     const props = { semesters: ['Fall 2026', 'Spring 2026'], selected: ['Fall 2026'], onChange: () => {} }
     const filter = renderToStaticMarkup(createElement(SemesterPicker, { ...props, multiple: true }))
-    assert.match(filter, /type="search"/)
-    assert.match(filter, /type="checkbox"/)
+    assert.match(filter, /role="combobox"/)
+    assert.match(filter, /aria-multiselectable="true"/)
+    assert.match(filter, /Remove Fall 2026/)
+    assert.doesNotMatch(filter, /<details/)
     assert.match(filter, /All semesters/)
     const composer = renderToStaticMarkup(createElement(SemesterPicker, props))
-    assert.match(composer, /type="radio"/)
+    assert.match(composer, /role="combobox"/)
+    assert.match(composer, /value="Fall 2026"/)
+    assert.doesNotMatch(composer, /aria-multiselectable="true"/)
     assert.doesNotMatch(composer, /type="checkbox"/)
     assert.match(composer, /When did you take this class/)
   })
