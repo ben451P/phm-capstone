@@ -47,7 +47,8 @@ SELECT set_config('request.jwt.claims','{"app_metadata":{"provider":"google"}}',
 SELECT directory_set_visibility(false);
 DO $$ BEGIN
  IF (SELECT visible FROM directory_profile()) THEN RAISE EXCEPTION 'Own profile did not reflect opt-out'; END IF;
- BEGIN UPDATE member SET directory_visible=true; RAISE EXCEPTION 'Direct update allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ UPDATE member SET directory_visible=true;
+ IF FOUND THEN RAISE EXCEPTION 'Direct update allowed'; END IF;
 END $$;
 RESET ROLE;
 \ir ../supabase_scripts/01_schema.sql

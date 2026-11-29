@@ -20,3 +20,4 @@
 .instructor-card { border: 1px solid #dcdced; border-top: 3px solid #3133ab; background: linear-gradient(135deg, #fff, #efeffa); }
 .feedback-entry { border-color: #e2e2ed; box-shadow: 0 2px 8px rgba(4, 0, 86, .03); }
 .conversation-empty { background: #efeff8; border: 1px dashed #c8c8e0; }
+.semester-options { max-height: 15rem; overflow-y: auto; }

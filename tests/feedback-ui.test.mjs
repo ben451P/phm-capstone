@@ -18,6 +18,18 @@ try {
     assert.match(html, /Start the conversation/)
     assert.match(html, /Early impressions/)
   })
+  const { default: SemesterPicker } = await server.ssrLoadModule('/src/components/SemesterPicker.tsx')
+  test('semester picker supports searchable multi-term filters and single-term reviews', () => {
+    const props = { semesters: ['Fall 2026', 'Spring 2026'], selected: ['Fall 2026'], onChange: () => {} }
+    const filter = renderToStaticMarkup(createElement(SemesterPicker, { ...props, multiple: true }))
+    assert.match(filter, /type="search"/)
+    assert.match(filter, /type="checkbox"/)
+    assert.match(filter, /All semesters/)
+    const composer = renderToStaticMarkup(createElement(SemesterPicker, props))
+    assert.match(composer, /type="radio"/)
+    assert.doesNotMatch(composer, /type="checkbox"/)
+    assert.match(composer, /When did you take this class/)
+  })
   const render = session => renderToStaticMarkup(createElement(FeedbackPage, { session, signIn: createElement('button', null, 'Continue with Google') }))
   test('guests see Google sign-in without course search or review controls', () => {
     const html = render(null)

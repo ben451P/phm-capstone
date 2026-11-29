@@ -91,4 +91,10 @@ DROP INDEX IF EXISTS directory_private.feedback_author_course_unique;
 CREATE UNIQUE INDEX IF NOT EXISTS feedback_author_section_unique ON directory_private.feedback(author_id,section_id);
 CREATE UNIQUE INDEX IF NOT EXISTS feedback_legacy_author_course_unique ON directory_private.feedback(author_id,course_id) WHERE section_id IS NULL;
 CREATE INDEX IF NOT EXISTS feedback_course_idx ON directory_private.feedback(course_id);
+-- Only database administrators can designate an ingestion account.
+CREATE TABLE IF NOT EXISTS directory_private.ingestion_accounts (
+  user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE
+);
+ALTER TABLE directory_private.ingestion_accounts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON directory_private.ingestion_accounts FROM PUBLIC,anon,authenticated;
 COMMIT;

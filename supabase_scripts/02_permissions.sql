@@ -28,7 +28,7 @@ BEGIN
     END IF;
   END LOOP;
 END $$;
--- Browser users do not insert source records; ingestion uses a server-only service key.
+-- Reset sequence grants; designated ingestion users receive access below.
 DO $$ DECLARE sequence_name TEXT; target RECORD;
 BEGIN
   FOR target IN SELECT * FROM (VALUES ('member','unique_id'),('course','course_id'),('section','section_id')) AS identifiers(table_name,column_name) LOOP
@@ -148,4 +148,27 @@ END $$;
 REVOKE ALL ON FUNCTION public.feedback_list(bigint,integer),public.feedback_stats(bigint),public.feedback_save(bigint,integer,text),public.feedback_delete(bigint) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.feedback_list(bigint,integer),public.feedback_stats(bigint) TO anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.feedback_save(bigint,integer,text),public.feedback_delete(bigint) TO authenticated;
+-- Password-authenticated ingestion: allowlisted accounts only.
+CREATE OR REPLACE FUNCTION public.directory_ingestion_user() RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT EXISTS(SELECT 1 FROM directory_private.ingestion_accounts WHERE user_id=auth.uid());
+$$;
+REVOKE ALL ON FUNCTION public.directory_ingestion_user() FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.directory_ingestion_user() TO authenticated;
+DO $$ DECLARE table_name text; sequence_name text; target record;
+BEGIN
+  FOREACH table_name IN ARRAY ARRAY['semester','member','course','section','enrollment'] LOOP
+    EXECUTE format('GRANT INSERT, UPDATE ON TABLE public.%I TO authenticated',table_name);
+    EXECUTE format('CREATE POLICY "Ingestion insert" ON public.%I FOR INSERT TO authenticated WITH CHECK (public.directory_ingestion_user())',table_name);
+    EXECUTE format('CREATE POLICY "Ingestion update" ON public.%I FOR UPDATE TO authenticated USING (public.directory_ingestion_user()) WITH CHECK (public.directory_ingestion_user())',table_name);
+  END LOOP;
+  -- Ingestion must match hidden members too; public visibility remains unchanged.
+  CREATE POLICY "Ingestion read members" ON public.member FOR SELECT TO authenticated USING (public.directory_ingestion_user());
+  FOR target IN SELECT * FROM (VALUES ('member','unique_id'),('course','course_id'),('section','section_id')) AS identifiers(table_name,column_name) LOOP
+    sequence_name := pg_get_serial_sequence(format('public.%I',target.table_name),target.column_name);
+    IF sequence_name IS NOT NULL THEN
+      EXECUTE format('GRANT USAGE ON SEQUENCE %s TO authenticated',sequence_name);
+    END IF;
+  END LOOP;
+END $$;
 COMMIT;
